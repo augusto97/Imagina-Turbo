@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace ImaginaTurbo\Rest;
 
+use ImaginaTurbo\Core\Environment\AssetCheck;
 use ImaginaTurbo\Core\Config\ConfigCompiler;
 use ImaginaTurbo\Core\Config\Settings;
 use ImaginaTurbo\Core\Diagnostics;
@@ -93,6 +94,9 @@ final class ProfilerController extends Controller {
 		$this->route( '/diagnostics/audit', \WP_REST_Server::READABLE, fn(): \WP_REST_Response => $this->ok( $this->container->get( CacheabilityAudit::class )->last() ) );
 		$this->route( '/diagnostics/audit', \WP_REST_Server::CREATABLE, [ $this, 'runAudit' ] );
 		$this->route( '/diagnostics/platform', \WP_REST_Server::READABLE, fn(): \WP_REST_Response => $this->ok( PlatformAudit::current() ) );
+		// Recursos del sitio (0.26.0): CSS, JS e imágenes propios que no cargan y prueba del firewall.
+		$this->route( '/diagnostics/assets', \WP_REST_Server::READABLE, fn(): \WP_REST_Response => $this->ok( [ 'report' => AssetCheck::last() ] ) );
+		$this->route( '/diagnostics/assets', \WP_REST_Server::CREATABLE, [ $this, 'runAssetCheck' ] );
 		$this->route( '/diagnostics/images', \WP_REST_Server::READABLE, fn(): \WP_REST_Response => $this->ok( $this->images( ImageAudit::stored() ) ) );
 		$this->route(
 			'/diagnostics/images/scan',
@@ -266,6 +270,17 @@ final class ProfilerController extends Controller {
 			[ 'user' => get_current_user_id() ]
 		);
 		return $this->ok( $this->sampling() );
+	}
+
+	/**
+	 * Revisa los recursos ahora (una vez cada dos minutos como mucho: son decenas de peticiones).
+	 */
+	public function runAssetCheck(): \WP_REST_Response|\WP_Error {
+		if ( false !== get_transient( 'itb_asset_check_lock' ) ) {
+			return $this->error( 'itb_asset_check_busy', __( 'Ya se está revisando. Espera un par de minutos.', 'imagina-turbo' ), 429 );
+		}
+		set_transient( 'itb_asset_check_lock', 1, 2 * MINUTE_IN_SECONDS );
+		return $this->ok( [ 'report' => AssetCheck::run() ] );
 	}
 
 	public function runAudit(): \WP_REST_Response {

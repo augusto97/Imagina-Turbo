@@ -23,6 +23,7 @@ use ImaginaTurbo\Core\Config\Settings;
 use ImaginaTurbo\Core\Config\SitePaths;
 use ImaginaTurbo\Core\Environment\Detector;
 use ImaginaTurbo\Core\Environment\HostingProfile;
+use ImaginaTurbo\Core\Environment\AssetCheck;
 use ImaginaTurbo\Core\Events\EventLog;
 use ImaginaTurbo\Core\Request\RequestClassifier;
 use ImaginaTurbo\Core\Request\RequestType;
@@ -160,7 +161,17 @@ final class Plugin {
 		// con el kill switch o el modo seguro no hacen nada.
 		add_action( Jobs::HOURLY_ROLLUP, fn() => $this->whenActive( fn() => $this->container->get( Rollup::class )->run() ) );
 		add_action( Jobs::HOURLY_TELEMETRY, fn() => $this->whenActive( fn() => $this->sendTelemetry( false ) ) );
-		add_action( Jobs::DAILY_AUDIT, fn() => $this->whenActive( fn() => $this->container->get( CacheabilityAudit::class )->run() ) );
+		add_action(
+			Jobs::DAILY_AUDIT,
+			fn() => $this->whenActive(
+				function (): void {
+					$this->container->get( CacheabilityAudit::class )->run();
+					// Recursos del sitio (0.26.0) en su propia tarea: cada una cabe en el tiempo máximo de PHP.
+					Warmer::schedule( Jobs::ASSET_CHECK, 120 );
+				}
+			)
+		);
+		add_action( Jobs::ASSET_CHECK, fn() => $this->whenActive( static fn() => AssetCheck::run() ) );
 		add_action( Jobs::PURGE_FLUSH, fn() => $this->whenCache( fn() => $this->container->get( PurgeWorker::class )->run() ) );
 		add_action( Jobs::WARM, fn() => $this->whenCache( fn() => $this->container->get( Warmer::class )->run() ) );
 		add_action( Jobs::WARM_SEED, fn() => $this->whenCache( fn() => $this->container->get( Warmer::class )->seed() ) );

@@ -15,6 +15,7 @@ use ImaginaTurbo\Compat\Resolver;
 use ImaginaTurbo\Core\Config\ConfigCompiler;
 use ImaginaTurbo\Core\Config\Settings;
 use ImaginaTurbo\Core\Environment\Detector;
+use ImaginaTurbo\Core\Environment\AssetCheck;
 use ImaginaTurbo\Core\Environment\HostingProfile;
 use ImaginaTurbo\Core\Environment\OverlapGuard;
 use ImaginaTurbo\Core\Safety\AdminBypassCookie;
@@ -268,6 +269,10 @@ final class Diagnostics {
 		$cache    = \ImaginaTurbo\Modules\CacheCoordinator\CacheModule::settings();
 		$edgeHtml = null !== Runtime::$config && Runtime::$config->moduleEnabled( 'cache_coordinator' ) && 'headers' === $cache['mode'] && $cache['edge_html'];
 		foreach ( HostingProfile::alerts( $edgeHtml, $this->container->get( \ImaginaTurbo\Modules\CacheCoordinator\Warmer::class )->state() ) as $alert ) {
+			$alerts[] = $alert;
+		}
+		// Recursos propios que no cargan y firewall que bloquea archivos de caché (0.26.0).
+		foreach ( AssetCheck::alerts( AssetCheck::last(), time() ) as $alert ) {
 			$alerts[] = $alert;
 		}
 		if ( true === ( $license['protected'] ?? false ) && false === ( $license['licensed'] ?? null ) ) {

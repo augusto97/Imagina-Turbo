@@ -853,3 +853,17 @@ El aviso del navegador al pulsar «Purgar toda la caché» en la barra de WordPr
 **Criterios de aceptación**:
 
 - [x] 387 pruebas unitarias (reproduce el aviso roto con el mismo algoritmo de `esc_js()` y comprueba el texto bien, también con comillas y barras en una traducción) y en Chromium con el marcado de la barra: antes «u00bfPurgar…», ahora «¿Purgar toda la caché?…». PHPStan nivel 8 y PHPCS.
+
+## Versión 0.26.0 (recursos del sitio y firewall 8G)
+
+En mujeron.pe el CSS combinado de LiteSpeed Cache no cargaba cuando su nombre contenía «70be»: el firewall 8G lo bloqueaba con 403 (docs/02, sección 21). Nada lo detectaba.
+
+- Diagnóstico → Recursos del sitio: la portada, un producto y una categoría en escritorio y móvil, y cada CSS, JS e imagen propios con su código (403 bloqueado, 404 no existe, error).
+- Prueba del firewall en las carpetas de caché de LiteSpeed Cache, Autoptimize y WP Rocket, detección del 8G en el .htaccess y la línea de excepción para copiar.
+- A diario, 15 minutos después de cada purga completa y con un botón. Alertas en el Panel y en `diagnose_site`.
+
+**Criterios de aceptación**:
+
+- [x] 392 pruebas unitarias (5 nuevas: extracción de recursos del HTML, clasificación, prueba del firewall y nombres con las firmas, 8G y su excepción (comprobada contra la lógica del servidor con rutas de LiteSpeed, Autoptimize y WP Rocket), alertas, y la revisión completa simulando mujeron.pe), PHPStan nivel 8 y PHPCS.
+- [x] Interfaz con la REST simulada: 9 comprobaciones de la tarjeta nueva y las anteriores sin cambios.
+- [ ] En mujeron.pe con la excepción quitada: la revisión marca el CSS bloqueado y la prueba del firewall; con la excepción, todo en verde.

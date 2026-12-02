@@ -120,6 +120,11 @@ final class PurgeWorker {
 			}
 		}
 
+		// Una purga completa regenera los CSS y JS combinados con nombres nuevos: 15 minutos después se
+		// comprueba que cargan (un firewall 8G bloquea los que contienen ciertas firmas).
+		if ( $all ) {
+			Warmer::schedule( Jobs::ASSET_CHECK, 900 );
+		}
 		if ( $this->warm ) {
 			if ( $all ) {
 				Warmer::schedule( Jobs::WARM_SEED, 15 );

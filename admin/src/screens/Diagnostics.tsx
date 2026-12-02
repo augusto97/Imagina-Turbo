@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Flame, Play, RefreshCw, Square } from 'lucide-react';
+import { Copy, Flame, Play, RefreshCw, Square } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { KeyValue, PageHeader } from '@/components/common';
 import { Badge } from '@/components/ui/badge';
@@ -12,7 +12,7 @@ import { config } from '@/lib/config';
 import { __ } from '@/lib/i18n';
 import { useAction } from '@/lib/queries';
 import { useRouter } from '@/lib/router';
-import type { AuditReport, HostingProfileSetting, HostingStatus, ImageAuditReport, ImageItem, Period, PerVisitReport, PhaseCost, PlatformCheck, PlatformReport, PluginCost, ProfilerSummary, RouteCost, Sampling, WorkersReport } from '@/lib/types';
+import type { AssetCheckReport, AuditReport, HostingProfileSetting, HostingStatus, ImageAuditReport, ImageItem, Period, PerVisitReport, PhaseCost, PlatformCheck, PlatformReport, PluginCost, ProfilerSummary, RouteCost, Sampling, WorkersReport } from '@/lib/types';
 import { cn, formatDate, safeHref } from '@/lib/utils';
 
 const PERIODS: { value: Period; label: string }[] = [
@@ -132,6 +132,7 @@ export function Diagnostics() {
 						</>
 					) }
 					<HostingCard />
+					<SiteAssetsCard />
 					<PlatformCard />
 					<ImagesCard />
 					<div className="itb:grid itb:gap-4 itb:xl:grid-cols-2">
@@ -722,6 +723,95 @@ function HostingCard() {
 								</Notice>
 							) }
 						</div>
+					</>
+				) }
+			</CardContent>
+		</Card>
+	);
+}
+
+const KIND_LABELS: Record<string, string> = {
+	blocked: __( '403: lo bloquea un firewall o WAF' ),
+	missing: __( '404: el archivo no existe' ),
+	error: __( 'Error del servidor o sin respuesta' ),
+};
+
+/**
+ * Recursos del sitio (0.26.0): CSS, JS e imágenes propios que no cargan, y si un firewall (el 8G)
+ * bloquea los archivos de caché con nombres hash.
+ */
+function SiteAssetsCard() {
+	const client = useQueryClient();
+	const { data, isLoading, error } = useQuery( { queryKey: [ 'site-assets' ], queryFn: () => api<{ report: AssetCheckReport | null }>( 'diagnostics/assets' ) } );
+	const run = useAction( () => api<{ report: AssetCheckReport | null }>( 'diagnostics/assets', 'POST' ) );
+	const [ copied, setCopied ] = useState( false );
+	const r = data?.report;
+	const fw = r?.firewall;
+	const failedPages = r?.pages.filter( ( p ) => p.status !== 200 ) ?? [];
+	return (
+		<Card>
+			<CardHeader>
+				<CardTitle>{ __( 'Recursos del sitio' ) }</CardTitle>
+				<CardDescription>{ __( 'Pide la portada, un producto y una categoría como un visitante (en escritorio y en móvil) y comprueba que cargan los CSS, JS e imágenes del propio sitio. También prueba si un firewall bloquea los archivos de caché con nombres hash. Se repite sola cada día y 15 minutos después de purgar toda la caché.' ) }</CardDescription>
+			</CardHeader>
+			<CardContent className="itb:flex itb:flex-col itb:gap-3 itb:text-[13px]">
+				<div className="itb:flex itb:flex-wrap itb:items-center itb:gap-3">
+					<Button size="sm" variant="outline" disabled={ run.isPending } onClick={ () => run.mutate( undefined, { onSuccess: ( d ) => client.setQueryData( [ 'site-assets' ], d ) } ) }>
+						{ run.isPending ? __( 'Revisando…' ) : __( 'Revisar ahora' ) }
+					</Button>
+					{ r && <span className="itb:text-xs itb:text-zinc-500">{ `${ __( 'Última revisión' ) }: ${ formatDate( r.at, config.locale ) } · ${ r.checked } ${ __( 'archivos revisados' ) }${ r.skipped > 0 ? ` (${ r.skipped } ${ __( 'sin revisar por tiempo' ) })` : '' }` }</span> }
+				</div>
+				{ isLoading && <Skeleton className="itb:h-16" /> }
+				{ ( error ?? run.error ) && <Notice level="error">{ ( error ?? run.error )?.message }</Notice> }
+				{ data && ! r && ! run.isPending && <span className="itb:text-xs itb:text-zinc-500">{ __( 'Todavía no se ha revisado. Tarda menos de un minuto.' ) }</span> }
+				{ r && (
+					<>
+						{ failedPages.length > 0 && (
+							<Notice level="warning">{ `${ __( 'No se pudieron revisar' ) }: ${ failedPages.map( ( p ) => `${ p.label }${ p.device === 'mobile' ? ` (${ __( 'móvil' ) })` : '' } (${ p.status ? `HTTP ${ p.status }` : __( 'sin conexión' ) })` ).join( ', ' ) }.` }</Notice>
+						) }
+						{ r.challenged && <Notice level="info">{ __( 'Cloudflare desafía al propio servidor en algunos archivos: esos no se pudieron comprobar (ver Hosting → El sitio llamándose a sí mismo).' ) }</Notice> }
+						{ r.failures.length === 0 ? (
+							<Notice level="success">{ __( 'Todos los archivos revisados cargan.' ) }</Notice>
+						) : (
+							<ul className="itb:m-0 itb:flex itb:list-none itb:flex-col itb:gap-1.5 itb:p-0">
+								{ r.failures.map( ( f ) => (
+									<li key={ f.url } className="itb:flex itb:flex-col itb:gap-0.5">
+										<span className="itb:flex itb:flex-wrap itb:items-center itb:gap-2">
+											<Badge tone={ f.kind === 'missing' && f.type === 'img' ? 'amber' : 'red' }>{ f.status ? `HTTP ${ f.status }` : __( 'Sin respuesta' ) }</Badge>
+											<Badge>{ f.type.toUpperCase() }</Badge>
+											<code className="itb:text-[11px] itb:break-all">{ f.url }</code>
+										</span>
+										<span className="itb:text-xs itb:text-zinc-500">{ `${ KIND_LABELS[ f.kind ] ?? '' } · ${ f.pages.join( ', ' ) }` }</span>
+									</li>
+								) ) }
+							</ul>
+						) }
+						{ fw && (
+							<div className="itb:flex itb:flex-col itb:gap-2">
+								<span className="itb:font-medium">{ __( 'Firewall y archivos de caché' ) }</span>
+								{ fw.blocked ? (
+									<Notice level="error">{ __( 'Un firewall bloquea (403) los archivos de caché cuyo nombre contiene «70be» o «40dd1d» (firmas del firewall 8G). Cada purga crea CSS y JS con nombres nuevos: tarde o temprano uno no carga. Agrega esta línea como primera línea del bloque «# 8G:[REQUEST URI]», antes de su primer RewriteCond, en el .htaccess o en las reglas de reescritura del servidor (OpenLiteSpeed: el panel del servidor).' ) }</Notice>
+								) : (
+									<span className="itb:text-xs itb:text-zinc-600">{ __( 'Ningún firewall bloquea los nombres de caché con «70be» o «40dd1d».' ) }</span>
+								) }
+								<ul className="itb:m-0 itb:list-none itb:p-0 itb:text-xs itb:text-zinc-600">
+									{ fw.probes.map( ( p ) => (
+										<li key={ p.id }>{ `${ p.label }: ${ __( 'nombre neutro' ) } HTTP ${ p.control || '—' }, ${ Object.entries( p.signatures ).map( ( [ sig, code ] ) => `«${ sig }» HTTP ${ code || '—' }` ).join( ', ' ) }${ p.blocked ? ` — ${ __( 'bloqueado' ) }` : '' }` }</li>
+									) ) }
+								</ul>
+								{ fw.eight_g.found && ! fw.eight_g.exception && ! fw.blocked && <Notice level="info">{ __( 'El .htaccess tiene el firewall 8G sin la excepción de las carpetas de caché. Hoy no bloquea (quizá el servidor no lee esas reglas), pero conviene agregarla.' ) }</Notice> }
+								{ fw.eight_g.found && fw.eight_g.exception && <span className="itb:text-xs itb:text-zinc-600">{ __( 'El .htaccess tiene el 8G con la excepción de las carpetas de caché.' ) }</span> }
+								{ ( fw.blocked || ( fw.eight_g.found && ! fw.eight_g.exception ) ) && (
+									<div className="itb:flex itb:items-start itb:gap-2">
+										<code className="itb:min-w-0 itb:flex-1 itb:rounded itb:bg-zinc-50 itb:p-2 itb:text-[11px] itb:break-all">{ fw.line }</code>
+										<Button size="sm" variant="outline" onClick={ () => void navigator.clipboard?.writeText( fw.line ).then( () => setCopied( true ) ) }>
+											<Copy aria-hidden />
+											{ copied ? __( 'Copiado' ) : __( 'Copiar' ) }
+										</Button>
+									</div>
+								) }
+							</div>
+						) }
 					</>
 				) }
 			</CardContent>

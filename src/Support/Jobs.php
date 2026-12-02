@@ -48,6 +48,9 @@ final class Jobs {
 	/** Flota: plantilla del hub y desviaciones. */
 	public const DAILY_FLEET = 'itb_fleet_daily';
 
+	/** Recursos del sitio (0.26.0): ¿cargan los CSS, JS e imágenes propios? Puntual: a diario y tras purgar todo. */
+	public const ASSET_CHECK = 'itb_asset_check';
+
 	/** Verificador externo: avisos de la corrida nocturna (0.20.0). */
 	public const DAILY_VERIFIER = 'itb_verifier_daily';
 
@@ -103,7 +106,7 @@ final class Jobs {
 		if ( function_exists( 'as_unschedule_all_actions' ) && self::actionSchedulerReady() ) {
 			as_unschedule_all_actions( '', [], self::GROUP );
 		}
-		foreach ( array_merge( array_keys( self::recurring() ), [ self::PURGE_FLUSH, self::WARM, self::WARM_SEED ] ) as $hook ) {
+		foreach ( array_merge( array_keys( self::recurring() ), [ self::PURGE_FLUSH, self::WARM, self::WARM_SEED, self::ASSET_CHECK ] ) as $hook ) {
 			wp_clear_scheduled_hook( $hook );
 		}
 	}

@@ -1082,3 +1082,30 @@ export interface HostingStatus {
 	warmer: { shared: boolean; limited_at: number; limited_code: number };
 }
 
+
+/** Recursos del sitio (0.26.0). */
+export interface AssetCheckFailure {
+	url: string;
+	type: 'css' | 'js' | 'img';
+	status: number;
+	kind: 'blocked' | 'missing' | 'error';
+	pages: string[];
+}
+
+export interface AssetCheckProbe {
+	id: string;
+	label: string;
+	control: number;
+	signatures: Record<string, number>;
+	blocked: boolean;
+}
+
+export interface AssetCheckReport {
+	at: number;
+	pages: { label: string; path: string; device: 'desktop' | 'mobile'; status: number }[];
+	checked: number;
+	skipped: number;
+	failures: AssetCheckFailure[];
+	challenged: boolean;
+	firewall: { probes: AssetCheckProbe[]; blocked: boolean; eight_g: { found: boolean; exception: boolean }; line: string };
+}

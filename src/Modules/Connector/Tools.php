@@ -564,8 +564,10 @@ final class Tools {
 			'vitals_7d'        => [ 'GET', '/navigation/report', [ 'days' => 7 ] ],
 			'plugin_costs_24h' => [ 'GET', '/profiler/plugins', [ 'period' => '24h' ] ],
 			'per_visit'        => [ 'GET', '/profiler/per-visit', [] ],
+			// Recursos propios que no cargan (403/404) y prueba del firewall (0.26.0).
+			'site_assets'      => [ 'GET', '/diagnostics/assets', [] ],
 		];
-		$out   = [];
+		$out = [];
 		foreach ( $parts as $key => [ $method, $path, $params ] ) {
 			$result      = self::rest( $method, $path, $params );
 			$json        = (string) wp_json_encode( $result['data'] );

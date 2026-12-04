@@ -23,6 +23,7 @@ final class DatabaseService {
 		private readonly Settings $settings,
 		private readonly DatabaseActions $actions,
 		private readonly DbBackupRepository $backups,
+		private readonly ?DatabaseAudit $audit = null,
 	) {
 	}
 
@@ -45,6 +46,12 @@ final class DatabaseService {
 	 */
 	public function daily( bool $enabled ): array {
 		$this->backups->deleteOlderThan( DbBackupRepository::RETENTION_DAYS );
+		// La auditoría (solo lectura) se repite cada semana: de ella salen las alertas de autoload y de
+		// restos de infecciones aunque nadie abra la pantalla (0.27.0).
+		$last = get_option( DatabaseAudit::OPTION, null );
+		if ( null !== $this->audit && ( ! is_array( $last ) || (int) ( $last['generated_at'] ?? 0 ) < time() - DatabaseAudit::REFRESH_DAYS * DAY_IN_SECONDS ) ) {
+			$this->audit->run( $this->keep() );
+		}
 		$schedule = $this->settings->get( 'db_schedule', [] );
 		if ( ! $enabled || ! is_array( $schedule ) || [] === $schedule ) {
 			return [];

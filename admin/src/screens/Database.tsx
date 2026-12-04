@@ -12,19 +12,23 @@ import { api } from '@/lib/api';
 import { config } from '@/lib/config';
 import { __ } from '@/lib/i18n';
 import { useAction } from '@/lib/queries';
-import type { DbAudit, DbStatus } from '@/lib/types';
+import type { DbAudit, DbOrphanGroup, DbOwnerKind, DbSpam, DbStatus } from '@/lib/types';
 import { formatBytes, formatDate } from '@/lib/utils';
 
 const KEY = [ 'database' ];
 
-type Action = 'transients' | 'action_scheduler' | 'revisions' | 'autoload';
+type Action = 'transients' | 'action_scheduler' | 'revisions' | 'autoload' | 'orphans_autoload' | 'orphans_delete';
 
 const ACTION_LABELS: Record<Action, string> = {
 	transients: __( 'Transients expirados' ),
 	action_scheduler: __( 'Action Scheduler antiguo' ),
 	revisions: __( 'Revisiones sobrantes' ),
-	autoload: __( 'Autoload de plugins inactivos' ),
+	autoload: __( 'Quitar del autoload (elegidas a mano)' ),
+	orphans_autoload: __( 'Quitar del autoload lo desinstalado' ),
+	orphans_delete: __( 'Borrar opciones de lo desinstalado' ),
 };
+
+const BACKUP_NOTE = __( 'Las filas afectadas se guardan antes en un respaldo que puedes restaurar desde esta pantalla durante 30 días.' );
 
 export function Database() {
 	const { data, isLoading, error, isFetching, refetch } = useQuery( { queryKey: KEY, queryFn: () => api<DbStatus>( 'db/status' ) } );
@@ -96,15 +100,26 @@ function EnableCard() {
 	);
 }
 
-function ActionButton( { action, disabled, options, label, onDone }: { action: Action; disabled: boolean; options?: string[]; label?: string; onDone?: () => void } ) {
+type ActionButtonProps = {
+	action: Action;
+	disabled: boolean;
+	options?: string[];
+	groups?: string[];
+	label?: string;
+	description?: ReactNode;
+	destructive?: boolean;
+	onDone?: () => void;
+};
+
+function ActionButton( { action, disabled, options, groups, label, description, destructive = false, onDone }: ActionButtonProps ) {
 	const client = useQueryClient();
 	const [ open, setOpen ] = useState( false );
-	const run = useAction( () => api<DbStatus>( `db/actions/${ action }`, 'POST', { confirm: true, options } ) );
+	const run = useAction( () => api<DbStatus>( `db/actions/${ action }`, 'POST', { confirm: true, options, groups } ) );
 	const result = run.data?.result;
 	return (
 		<div className="itb:flex itb:flex-col itb:gap-1">
 			<div>
-				<Button size="sm" variant="outline" disabled={ disabled || run.isPending } onClick={ () => setOpen( true ) }>
+				<Button size="sm" variant={ destructive ? 'destructive' : 'outline' } disabled={ disabled || run.isPending } onClick={ () => setOpen( true ) }>
 					{ label ?? __( 'Limpiar' ) }
 				</Button>
 			</div>
@@ -118,8 +133,9 @@ function ActionButton( { action, disabled, options, label, onDone }: { action: A
 				open={ open }
 				onOpenChange={ setOpen }
 				title={ ACTION_LABELS[ action ] }
-				description={ __( 'Las filas afectadas se guardan antes en un respaldo que puedes restaurar desde esta pantalla durante 30 días.' ) }
-				confirmLabel={ __( 'Ejecutar' ) }
+				description={ description ?? BACKUP_NOTE }
+				confirmLabel={ destructive ? __( 'Borrar' ) : __( 'Ejecutar' ) }
+				destructive={ destructive }
 				pending={ run.isPending }
 				onConfirm={ () =>
 					run.mutate( undefined, {
@@ -147,12 +163,19 @@ function Section( { title, description, children }: { title: string; description
 	);
 }
 
-const OWNER: Record<DbAudit[ 'autoload' ][ 'top' ][ number ][ 'owner' ], { label: string; tone: 'neutral' | 'green' | 'amber' | 'blue' }> = {
+const OWNER: Record<DbOwnerKind, { label: string; tone: 'neutral' | 'green' | 'amber' | 'blue' }> = {
 	core: { label: __( 'Núcleo' ), tone: 'neutral' },
 	active: { label: __( 'Plugin activo' ), tone: 'green' },
 	inactive: { label: __( 'Plugin inactivo' ), tone: 'amber' },
+	theme: { label: __( 'Tema instalado' ), tone: 'green' },
+	installed: { label: __( 'Instalado' ), tone: 'green' },
+	ambiguous: { label: __( 'Prefijo compartido' ), tone: 'neutral' },
+	orphan: { label: __( 'Desinstalado' ), tone: 'amber' },
 	unknown: { label: __( 'Desconocido' ), tone: 'blue' },
 };
+
+/** Umbral del aviso de autoload (DatabaseAudit::AUTOLOAD_WARN). */
+const AUTOLOAD_WARN = 819200;
 
 function AuditCards( { status, audit }: { status: DbStatus; audit: DbAudit } ) {
 	const number = new Intl.NumberFormat( config.locale );
@@ -162,10 +185,18 @@ function AuditCards( { status, audit }: { status: DbStatus; audit: DbAudit } ) {
 	return (
 		<>
 			<div className="itb:text-[13px] itb:text-zinc-500">{ `${ __( 'Auditoría del' ) } ${ formatDate( audit.generated_at, config.locale ) }` }</div>
+			{ ( audit.security?.spam ?? [] ).map( ( spam ) => (
+				<SpamNotice key={ spam.option } spam={ spam } scanners={ audit.security?.scanners ?? [] } />
+			) ) }
 			<Section title={ __( 'Autoload' ) } description={ __( 'Opciones que WordPress lee en cada request. Por encima de ~800 KB se nota en el TTFB.' ) }>
 				<div className="itb:flex itb:flex-wrap itb:gap-6">
-					<KeyValue label={ __( 'Tamaño' ) }>{ formatBytes( audit.autoload.bytes, config.locale ) }</KeyValue>
+					<KeyValue label={ __( 'Tamaño' ) }>
+						{ formatBytes( audit.autoload.bytes, config.locale ) } { audit.autoload.bytes > AUTOLOAD_WARN && <Badge tone="amber">{ __( 'Pesado' ) }</Badge> }
+					</KeyValue>
 					<KeyValue label={ __( 'Opciones' ) }>{ number.format( audit.autoload.count ) }</KeyValue>
+					{ ( audit.orphan_options?.autoload_bytes ?? 0 ) > 0 && (
+						<KeyValue label={ __( 'De plugins y temas desinstalados' ) }>{ `${ formatBytes( audit.orphan_options?.autoload_bytes ?? 0, config.locale ) } · ${ number.format( audit.orphan_options?.autoload_count ?? 0 ) } ${ __( 'opciones' ) }` }</KeyValue>
+					) }
 				</div>
 				<div className="itb:overflow-x-auto">
 					<table className="itb:w-full itb:border-collapse itb:text-left">
@@ -185,6 +216,8 @@ function AuditCards( { status, audit }: { status: DbStatus; audit: DbAudit } ) {
 					</table>
 				</div>
 			</Section>
+			<OrphansSection audit={ audit } off={ off } />
+			<BigUnknownSection audit={ audit } off={ off } />
 			<Section title={ __( 'Opciones de plugins inactivos' ) } description={ __( 'Atribuidas por el nombre de la carpeta del plugin. Quitarlas del autoload no las borra: si vuelves a activar el plugin, las lee igual.' ) }>
 				<div className="itb:flex itb:flex-wrap itb:gap-6">
 					<KeyValue label={ __( 'Opciones' ) }>{ number.format( audit.inactive_options.count ) }</KeyValue>
@@ -281,6 +314,178 @@ function AuditCards( { status, audit }: { status: DbStatus; audit: DbAudit } ) {
 				</div>
 			</Section>
 		</>
+	);
+}
+
+const CODE_TONE = ( code: number ): 'red' | 'green' | 'neutral' => ( code === 200 ? 'red' : code === 0 ? 'neutral' : 'green' );
+
+function SpamNotice( { spam, scanners }: { spam: DbSpam; scanners: string[] } ) {
+	const served = spam.urls.some( ( u ) => u.code === 200 );
+	return (
+		<Notice level={ served ? 'error' : 'warning' }>
+			<div className="itb:flex itb:flex-col itb:gap-2">
+				<strong>{ __( 'Resto de una infección en la base de datos' ) }</strong>
+				<span>
+					{ `${ __( 'La opción' ) } ` }
+					<code>{ spam.option }</code>
+					{ ` (${ formatBytes( spam.bytes, config.locale ) }${ spam.autoload ? `, ${ __( 'con autoload' ) }` : '' }) ${ __( 'guarda' ) } ${ spam.slugs.length } ${ __( 'páginas de spam' ) }${ spam.words.length > 0 ? ` (${ spam.words.slice( 0, 5 ).join( ', ' ) })` : '' } ${ __( 'y' ) } ${ spam.redirects } ${ __( 'redirecciones. Es lo que deja un malware que publica páginas falsas desde el sitio.' ) }` }
+				</span>
+				{ spam.urls.length > 0 && (
+					<div className="itb:flex itb:flex-col itb:gap-1">
+						{ spam.urls.map( ( u ) => (
+							<span key={ u.url } className="itb:flex itb:flex-wrap itb:items-center itb:gap-2">
+								<Badge tone={ CODE_TONE( u.code ) }>{ u.code === 0 ? __( 'sin respuesta' ) : String( u.code ) }</Badge>
+								<code className="itb:break-all">{ u.url }</code>
+							</span>
+						) ) }
+					</div>
+				) }
+				<span>
+					{ served
+						? __( 'Al menos una de esas direcciones responde 200: puede que el sitio la esté publicando. Ábrela en una ventana privada.' )
+						: __( 'Esas direcciones no se publican ahora, pero el código que las creó puede seguir en archivos del sitio.' ) }{ ' ' }
+					{ scanners.length > 0
+						? `${ __( 'Haz un análisis completo con' ) } ${ scanners.join( ' o ' ) }.`
+						: __( 'Haz un análisis completo con un antimalware (Wordfence, Sucuri o MalCare).' ) }{ ' ' }
+					{ __( 'Cuando termine, borra el grupo «Resto de una infección» más abajo: queda un respaldo.' ) }
+				</span>
+			</div>
+		</Notice>
+	);
+}
+
+const ORPHAN_TYPE: Record<DbOrphanGroup[ 'type' ], { label: string; tone: 'neutral' | 'blue' | 'red' }> = {
+	plugin: { label: __( 'Plugin' ), tone: 'neutral' },
+	theme: { label: __( 'Tema' ), tone: 'blue' },
+	infection: { label: __( 'Infección' ), tone: 'red' },
+};
+
+function OrphansSection( { audit, off }: { audit: DbAudit; off: boolean } ) {
+	const number = new Intl.NumberFormat( config.locale );
+	const [ selected, setSelected ] = useState<string[]>( [] );
+	const orphans = audit.orphan_options;
+	const title = __( 'Opciones de plugins y temas desinstalados' );
+	if ( ! orphans ) {
+		return (
+			<Section title={ title }>
+				<div className="itb:text-zinc-500">{ __( 'Vuelve a auditar para ver las opciones que dejaron los plugins y temas que ya no están instalados.' ) }</div>
+			</Section>
+		);
+	}
+	const chosen = orphans.groups.filter( ( g ) => selected.includes( g.id ) );
+	const blocked = chosen.filter( ( g ) => ! g.delete );
+	const count = chosen.reduce( ( n, g ) => n + g.count, 0 );
+	const toggle = ( id: string ) => setSelected( selected.includes( id ) ? selected.filter( ( x ) => x !== id ) : [ ...selected, id ] );
+	const all = orphans.groups.length > 0 && selected.length === orphans.groups.length;
+	return (
+		<Section
+			title={ title }
+			description={ __( 'Atribuidas con la tabla de prefijos conocidos de la matriz de compatibilidad, cruzada con los plugins y temas instalados. Nunca se tocan las del núcleo, las de algo instalado (activo o no) ni las de prefijos que comparten varios plugins.' ) }
+		>
+			<div className="itb:flex itb:flex-wrap itb:gap-6">
+				<KeyValue label={ __( 'Opciones' ) }>{ number.format( orphans.count ) }</KeyValue>
+				<KeyValue label={ __( 'Tamaño' ) }>{ formatBytes( orphans.bytes, config.locale ) }</KeyValue>
+				<KeyValue label={ __( 'Con autoload' ) }>{ `${ formatBytes( orphans.autoload_bytes, config.locale ) } · ${ number.format( orphans.autoload_count ) }` }</KeyValue>
+			</div>
+			{ orphans.groups.length === 0 ? (
+				<div className="itb:text-zinc-500">{ __( 'No hay opciones de plugins o temas desinstalados que se reconozcan.' ) }</div>
+			) : (
+				<>
+					<div className="itb:overflow-x-auto">
+						<table className="itb:w-full itb:border-collapse itb:text-left">
+							<thead className="itb:text-zinc-500">
+								<tr>
+									<th className="itb:w-6 itb:py-1 itb:pr-2 itb:font-normal">
+										<input type="checkbox" aria-label={ __( 'Elegir todos' ) } checked={ all } onChange={ () => setSelected( all ? [] : orphans.groups.map( ( g ) => g.id ) ) } />
+									</th>
+									<th className="itb:py-1 itb:pr-3 itb:font-normal">{ __( 'De' ) }</th>
+									<th className="itb:py-1 itb:pr-3 itb:text-right itb:font-normal">{ __( 'Opciones' ) }</th>
+									<th className="itb:py-1 itb:pr-3 itb:text-right itb:font-normal">{ __( 'Tamaño' ) }</th>
+									<th className="itb:py-1 itb:text-right itb:font-normal">{ __( 'Con autoload' ) }</th>
+								</tr>
+							</thead>
+							<tbody>
+								{ orphans.groups.map( ( g ) => (
+									<tr key={ g.id } className="itb:border-t itb:border-zinc-100 itb:align-top">
+										<td className="itb:py-1.5 itb:pr-2">
+											<input type="checkbox" aria-label={ g.name } checked={ selected.includes( g.id ) } onChange={ () => toggle( g.id ) } />
+										</td>
+										<td className="itb:py-1.5 itb:pr-3">
+											<div className="itb:flex itb:flex-wrap itb:items-center itb:gap-2">
+												<span className="itb:font-medium">{ g.name }</span>
+												<Badge tone={ ORPHAN_TYPE[ g.type ].tone }>{ ORPHAN_TYPE[ g.type ].label }</Badge>
+												{ ! g.delete && <Badge tone="neutral">{ __( 'Solo autoload' ) }</Badge> }
+											</div>
+											<div className="itb:mt-0.5 itb:break-all itb:text-zinc-500">
+												<code>{ g.examples.join( ', ' ) }</code>
+												{ g.count > g.examples.length && ` ${ __( 'y' ) } ${ number.format( g.count - g.examples.length ) } ${ __( 'más' ) }` }
+											</div>
+										</td>
+										<td className="itb:py-1.5 itb:pr-3 itb:text-right itb:tabular-nums">{ number.format( g.count ) }</td>
+										<td className="itb:py-1.5 itb:pr-3 itb:text-right itb:tabular-nums">{ formatBytes( g.bytes, config.locale ) }</td>
+										<td className="itb:py-1.5 itb:text-right itb:tabular-nums">{ g.autoload_count > 0 ? formatBytes( g.autoload_bytes, config.locale ) : '—' }</td>
+									</tr>
+								) ) }
+							</tbody>
+						</table>
+					</div>
+					{ blocked.length > 0 && (
+						<div className="itb:text-zinc-500">
+							{ `${ blocked.map( ( g ) => g.name ).join( ', ' ) }: ${ __( 'su prefijo lo usan también otros plugins o temas, así que solo se puede quitar del autoload.' ) }` }
+						</div>
+					) }
+					<div className="itb:flex itb:flex-wrap itb:gap-3">
+						<ActionButton
+							action="orphans_autoload"
+							disabled={ off || chosen.every( ( g ) => g.autoload_count === 0 ) }
+							groups={ selected }
+							label={ __( 'Quitar del autoload' ) }
+							description={ `${ __( 'No se borra nada: las opciones siguen ahí y quien las use las lee igual, solo que en una consulta aparte.' ) } ${ BACKUP_NOTE }` }
+							onDone={ () => setSelected( [] ) }
+						/>
+						<ActionButton
+							action="orphans_delete"
+							disabled={ off || chosen.length === 0 || blocked.length > 0 }
+							groups={ selected }
+							label={ __( 'Borrar' ) }
+							destructive
+							description={ `${ __( 'Se borran' ) } ${ number.format( count ) } ${ __( 'opciones de' ) } ${ chosen.map( ( g ) => g.name ).join( ', ' ) }. ${ __( 'Si vuelves a instalar alguno, empezará con su configuración de fábrica salvo que restaures el lote.' ) } ${ BACKUP_NOTE }` }
+							onDone={ () => setSelected( [] ) }
+						/>
+					</div>
+				</>
+			) }
+		</Section>
+	);
+}
+
+function BigUnknownSection( { audit, off }: { audit: DbAudit; off: boolean } ) {
+	const [ selected, setSelected ] = useState<string[]>( [] );
+	const rows = audit.big_unknown ?? [];
+	if ( rows.length === 0 ) {
+		return null;
+	}
+	return (
+		<Section
+			title={ __( 'Opciones grandes sin dueño' ) }
+			description={ __( 'Opciones con autoload de más de 20 KB que no se pueden atribuir a ningún plugin o tema. Solo se pueden quitar del autoload, no borrar: mira el inicio del valor para decidir. Si algo las usa, las seguirá leyendo, solo que en una consulta aparte.' ) }
+		>
+			<div className="itb:flex itb:flex-col itb:gap-2">
+				{ rows.map( ( o ) => (
+					<label key={ o.name } className="itb:flex itb:items-start itb:gap-2 itb:border-t itb:border-zinc-100 itb:pt-2">
+						<input type="checkbox" className="itb:mt-1" checked={ selected.includes( o.name ) } onChange={ () => setSelected( selected.includes( o.name ) ? selected.filter( ( n ) => n !== o.name ) : [ ...selected, o.name ] ) } />
+						<span className="itb:flex itb:min-w-0 itb:flex-1 itb:flex-col itb:gap-1">
+							<span className="itb:flex itb:flex-wrap itb:items-center itb:gap-2">
+								<code className="itb:break-all">{ o.name }</code>
+								<span className="itb:text-zinc-500">{ formatBytes( o.bytes, config.locale ) }</span>
+							</span>
+							<code className="itb:block itb:break-all itb:rounded itb:bg-zinc-50 itb:px-2 itb:py-1 itb:text-[12px] itb:text-zinc-600">{ o.preview || '—' }</code>
+						</span>
+					</label>
+				) ) }
+			</div>
+			<ActionButton action="autoload" disabled={ off || selected.length === 0 } options={ selected } label={ __( 'Quitar del autoload' ) } onDone={ () => setSelected( [] ) } />
+		</Section>
 	);
 }
 

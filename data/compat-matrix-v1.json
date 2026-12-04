@@ -1,8 +1,8 @@
 {
   "schema": "imagina-perf-compat",
   "schema_version": 1,
-  "version": "1.1.0",
-  "generated": "2026-10-13",
+  "version": "1.2.0",
+  "generated": "2026-12-04",
   "sources": {
     "wpr": "WP Rocket 3.23.5.1 (GPLv2+): inc/ThirdParty, inc/3rd-party, dynamic-lists*.json",
     "perfmatters": "Perfmatters 2.6.9 (GPLv2+): inc/data/delay_js_quick_exclusions.php, inc/perfmatters_mu.php"
@@ -9657,6 +9657,598 @@
       }
     ],
     "plugin_filtering_note": "Plugins que filtran active_plugins. Solo uno puede hacerlo: si alguno está activo, PluginFilter se apaga. Verificar plugin_file de cada entrada contra la versión vigente antes de marcarla como verificada."
+  },
+  "option_owners": {
+    "note": "Prefijos de opciones (wp_options) por plugin o tema, para la auditoría de base de datos. Una opción es huérfana si coincide con un prefijo y ni el plugin ni el tema (ni ninguno de su familia: carpetas que empiezan igual) está instalado. Las de prefijos ambiguos nunca se tocan.",
+    "matching": {
+      "prefixes": "El nombre de la opción empieza por el prefijo (sin distinguir mayúsculas).",
+      "names": "Nombre exacto (sin distinguir mayúsculas). Gana a ambiguous.",
+      "plugins": "Carpetas de plugin que cuentan como instalado: la carpeta exacta o cualquiera que empiece por ella seguida de - o _.",
+      "themes": "Carpetas de tema que cuentan como instalado: la carpeta exacta o cualquiera que empiece por ella (hijos y variantes).",
+      "delete": "false: solo se ofrece quitar del autoload (el prefijo lo usan también otros plugins o temas que lo traen dentro)."
+    },
+    "ambiguous": [
+      "edd_",
+      "perfmatters",
+      "fs_",
+      "freemius",
+      "client_",
+      "redux",
+      "puc_",
+      "external_updates-",
+      "itb_",
+      "imagina",
+      "license",
+      "theme_mods_",
+      "widget_"
+    ],
+    "entries": [
+      {
+        "id": "theme:jupiter",
+        "name": "Jupiter (tema de Artbees)",
+        "plugins": [
+          "jupiter",
+          "artbees",
+          "mk"
+        ],
+        "themes": [
+          "jupiter"
+        ],
+        "prefixes": [
+          "jupiter_options",
+          "mk_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:gotmls",
+        "name": "Anti-Malware Security (GOTMLS)",
+        "plugins": [
+          "gotmls"
+        ],
+        "prefixes": [
+          "gotmls_",
+          "gotmls-"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wp-asset-clean-up",
+        "name": "Asset CleanUp",
+        "plugins": [
+          "wp-asset-clean-up"
+        ],
+        "prefixes": [
+          "wpassetcleanup_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:plugin-detective",
+        "name": "Plugin Detective",
+        "plugins": [
+          "plugin-detective"
+        ],
+        "prefixes": [
+          "pdt_",
+          "plugin_detective"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:booster-for-woocommerce",
+        "name": "Booster for WooCommerce",
+        "plugins": [
+          "woocommerce-jetpack",
+          "booster-for-woocommerce",
+          "booster-plus-for-woocommerce",
+          "booster-elite-for-woocommerce"
+        ],
+        "prefixes": [
+          "wcj_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:option-tree",
+        "name": "OptionTree",
+        "plugins": [
+          "option-tree"
+        ],
+        "prefixes": [
+          "option_tree"
+        ],
+        "delete": false,
+        "note": "Muchos temas traen OptionTree dentro: solo se quita del autoload."
+      },
+      {
+        "id": "plugin:accelerated-mobile-pages",
+        "name": "AMP for WP",
+        "plugins": [
+          "accelerated-mobile-pages"
+        ],
+        "prefixes": [
+          "ampforwp_",
+          "ampforwp-"
+        ],
+        "names": [
+          "redux_builder_amp"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:duplicator",
+        "name": "Duplicator",
+        "plugins": [
+          "duplicator"
+        ],
+        "prefixes": [
+          "duplicator_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wordpress-seo",
+        "name": "Yoast SEO",
+        "plugins": [
+          "wordpress-seo",
+          "wpseo",
+          "yoast"
+        ],
+        "prefixes": [
+          "wpseo",
+          "yst_",
+          "yoast_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:omgf",
+        "name": "OMGF (fuentes de Google locales)",
+        "plugins": [
+          "host-webfonts-local",
+          "omgf"
+        ],
+        "prefixes": [
+          "omgf_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wp-reset",
+        "name": "WP Reset",
+        "plugins": [
+          "wp-reset"
+        ],
+        "prefixes": [
+          "wp-reset"
+        ],
+        "names": [
+          "wp_reset",
+          "wp_reset_options"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:learndash",
+        "name": "LearnDash",
+        "plugins": [
+          "sfwd-lms",
+          "learndash"
+        ],
+        "prefixes": [
+          "learndash",
+          "ld-translations",
+          "ld_translations"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:revslider",
+        "name": "Slider Revolution",
+        "plugins": [
+          "revslider"
+        ],
+        "prefixes": [
+          "revslider"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:layerslider",
+        "name": "LayerSlider",
+        "plugins": [
+          "layerslider"
+        ],
+        "prefixes": [
+          "layerslider"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:swift-performance",
+        "name": "Swift Performance",
+        "plugins": [
+          "swift-performance"
+        ],
+        "prefixes": [
+          "swift_performance",
+          "swift-performance"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:super-socializer",
+        "name": "Super Socializer",
+        "plugins": [
+          "super-socializer"
+        ],
+        "prefixes": [
+          "the_champ_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:jetpack",
+        "name": "Jetpack",
+        "plugins": [
+          "jetpack",
+          "woocommerce",
+          "woocommerce-payments",
+          "woocommerce-services",
+          "vaultpress",
+          "zero-bs-crm",
+          "crowdsignal-forms",
+          "polldaddy",
+          "wpcomsh"
+        ],
+        "prefixes": [
+          "jetpack"
+        ],
+        "delete": false,
+        "note": "WooPayments, WooCommerce y otros plugins de Automattic usan la conexión de Jetpack sin tener Jetpack: solo se quita del autoload."
+      },
+      {
+        "id": "plugin:woocommerce",
+        "name": "WooCommerce",
+        "plugins": [
+          "woocommerce",
+          "woo",
+          "wc"
+        ],
+        "prefixes": [
+          "woocommerce_",
+          "wc_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:cqpim",
+        "name": "Projectopia (CQPIM)",
+        "plugins": [
+          "cqpim",
+          "projectopia"
+        ],
+        "prefixes": [
+          "cqpim"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wordfence",
+        "name": "Wordfence",
+        "plugins": [
+          "wordfence"
+        ],
+        "prefixes": [
+          "wordfence"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:elementor",
+        "name": "Elementor",
+        "plugins": [
+          "elementor"
+        ],
+        "prefixes": [
+          "elementor_",
+          "_elementor_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wpml",
+        "name": "WPML",
+        "plugins": [
+          "sitepress-multilingual-cms",
+          "wpml"
+        ],
+        "prefixes": [
+          "icl_",
+          "wpml_",
+          "wpml-"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:rank-math",
+        "name": "Rank Math",
+        "plugins": [
+          "seo-by-rank-math",
+          "rank-math"
+        ],
+        "prefixes": [
+          "rank_math",
+          "rank-math"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:all-in-one-seo-pack",
+        "name": "All in One SEO",
+        "plugins": [
+          "all-in-one-seo-pack",
+          "aioseo"
+        ],
+        "prefixes": [
+          "aioseo",
+          "aioseop_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wp-rocket",
+        "name": "WP Rocket",
+        "plugins": [
+          "wp-rocket",
+          "rocket"
+        ],
+        "prefixes": [
+          "wp_rocket",
+          "rocket_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:litespeed-cache",
+        "name": "LiteSpeed Cache",
+        "plugins": [
+          "litespeed-cache"
+        ],
+        "prefixes": [
+          "litespeed.",
+          "litespeed_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:autoptimize",
+        "name": "Autoptimize",
+        "plugins": [
+          "autoptimize"
+        ],
+        "prefixes": [
+          "autoptimize_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:w3-total-cache",
+        "name": "W3 Total Cache",
+        "plugins": [
+          "w3-total-cache"
+        ],
+        "prefixes": [
+          "w3tc_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wp-super-cache",
+        "name": "WP Super Cache",
+        "plugins": [
+          "wp-super-cache"
+        ],
+        "prefixes": [
+          "wpsupercache_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wp-fastest-cache",
+        "name": "WP Fastest Cache",
+        "plugins": [
+          "wp-fastest-cache"
+        ],
+        "prefixes": [
+          "wpfastestcache",
+          "wpfc_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:hummingbird",
+        "name": "Hummingbird",
+        "plugins": [
+          "hummingbird-performance",
+          "wp-hummingbird"
+        ],
+        "prefixes": [
+          "wphb_",
+          "wphb-"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:sg-cachepress",
+        "name": "SiteGround Optimizer",
+        "plugins": [
+          "sg-cachepress"
+        ],
+        "prefixes": [
+          "siteground_optimizer_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:wp-smushit",
+        "name": "Smush",
+        "plugins": [
+          "wp-smushit",
+          "wp-smush-pro"
+        ],
+        "prefixes": [
+          "wp-smush-",
+          "wp_smush",
+          "skip-smush-setup"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:imagify",
+        "name": "Imagify",
+        "plugins": [
+          "imagify"
+        ],
+        "prefixes": [
+          "imagify_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:better-wp-security",
+        "name": "Solid Security (iThemes)",
+        "plugins": [
+          "better-wp-security",
+          "ithemes-security-pro",
+          "solid-security"
+        ],
+        "prefixes": [
+          "itsec"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:sucuri-scanner",
+        "name": "Sucuri Security",
+        "plugins": [
+          "sucuri-scanner"
+        ],
+        "prefixes": [
+          "sucuriscan"
+        ],
+        "delete": true
+      },
+      {
+        "id": "plugin:js_composer",
+        "name": "WPBakery Page Builder",
+        "plugins": [
+          "js_composer",
+          "wpbakery"
+        ],
+        "prefixes": [
+          "wpb_js_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "theme:divi",
+        "name": "Divi / Extra (Elegant Themes)",
+        "plugins": [
+          "divi-builder",
+          "bloom",
+          "monarch",
+          "divi"
+        ],
+        "themes": [
+          "divi",
+          "extra"
+        ],
+        "prefixes": [
+          "et_divi",
+          "et_pb_",
+          "et_extra"
+        ],
+        "delete": true
+      },
+      {
+        "id": "theme:avada",
+        "name": "Avada",
+        "plugins": [
+          "fusion",
+          "avada"
+        ],
+        "themes": [
+          "avada"
+        ],
+        "prefixes": [
+          "fusion_",
+          "avada_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "theme:astra",
+        "name": "Astra",
+        "plugins": [
+          "astra"
+        ],
+        "themes": [
+          "astra"
+        ],
+        "prefixes": [
+          "astra-settings",
+          "astra_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "theme:oceanwp",
+        "name": "OceanWP",
+        "plugins": [
+          "ocean",
+          "oceanwp"
+        ],
+        "themes": [
+          "oceanwp"
+        ],
+        "prefixes": [
+          "ocean_",
+          "oceanwp"
+        ],
+        "delete": true
+      },
+      {
+        "id": "theme:flatsome",
+        "name": "Flatsome",
+        "plugins": [
+          "flatsome"
+        ],
+        "themes": [
+          "flatsome"
+        ],
+        "prefixes": [
+          "flatsome_"
+        ],
+        "delete": true
+      },
+      {
+        "id": "theme:woodmart",
+        "name": "WoodMart",
+        "plugins": [
+          "woodmart"
+        ],
+        "themes": [
+          "woodmart"
+        ],
+        "prefixes": [
+          "woodmart_",
+          "xts-woodmart"
+        ],
+        "delete": true
+      }
+    ]
   },
   "schema_extensions_v1_1": {
     "requires.xmlrpc": "El plugin necesita xmlrpc.php: el Shield y la regla itb-fw-wp-surface no lo bloquean.",

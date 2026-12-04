@@ -768,9 +768,9 @@ final class Plugin {
 		);
 		$c->set(
 			DatabaseAudit::class,
-			static function (): DatabaseAudit {
+			static function () use ( $dir ): DatabaseAudit {
 				global $wpdb;
-				return new DatabaseAudit( $wpdb );
+				return new DatabaseAudit( $wpdb, $dir . '/data/compat-matrix-v1.json' );
 			}
 		);
 		$c->set(
@@ -780,7 +780,7 @@ final class Plugin {
 				return new DatabaseActions( $wpdb, $c->get( DbBackupRepository::class ), $c->get( DatabaseAudit::class ), $c->get( EventLog::class ) );
 			}
 		);
-		$c->set( DatabaseService::class, static fn( Container $c ): DatabaseService => new DatabaseService( $c->get( Settings::class ), $c->get( DatabaseActions::class ), $c->get( DbBackupRepository::class ) ) );
+		$c->set( DatabaseService::class, static fn( Container $c ): DatabaseService => new DatabaseService( $c->get( Settings::class ), $c->get( DatabaseActions::class ), $c->get( DbBackupRepository::class ), $c->get( DatabaseAudit::class ) ) );
 		$c->set( MuLoaderInstaller::class, static fn(): MuLoaderInstaller => new MuLoaderInstaller( $dir, WPMU_PLUGIN_DIR ) );
 		$c->set( Jobs::class, static fn(): Jobs => new Jobs() );
 		$c->set(

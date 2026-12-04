@@ -23,7 +23,7 @@ use ImaginaTurbo\Repository\DbBackupRepository;
  */
 final class DatabaseActions {
 
-	public const ACTIONS = [ 'transients', 'action_scheduler', 'revisions', 'autoload' ];
+	public const ACTIONS = [ 'transients', 'action_scheduler', 'revisions', 'autoload', 'orphans_autoload', 'orphans_delete' ];
 
 	/** Filas como máximo por ejecución. */
 	public const BATCH = 1000;
@@ -142,7 +142,9 @@ final class DatabaseActions {
 	}
 
 	/**
-	 * Autoload desactivado en opciones de plugins inactivos (solo las que la auditoría atribuye a uno).
+	 * Autoload desactivado en opciones elegidas a mano: de plugins inactivos, de plugins o temas que ya
+	 * no están instalados, o grandes sin dueño identificable (0.27.0). Nunca del núcleo, de lo instalado
+	 * ni de prefijos ambiguos.
 	 *
 	 * @param list<string> $names Opciones elegidas en el admin.
 	 * @return Outcome|\WP_Error
@@ -150,16 +152,74 @@ final class DatabaseActions {
 	public function autoload( array $names ): array|\WP_Error {
 		$batch   = self::batchId();
 		$plugins = DatabaseAudit::plugins();
-		$names   = array_values( array_unique( array_filter( $names, 'is_string' ) ) );
+		$themes  = DatabaseAudit::themes();
+		$known   = $this->audit->known();
+		$names   = array_values( array_slice( array_unique( array_filter( $names, 'is_string' ) ), 0, 200 ) );
+		$sizes   = array_column( $this->sizes( $names ), 'bytes', 'option_name' );
 		foreach ( $names as $name ) {
-			if ( 'inactive' !== DatabaseAudit::owner( $name, $plugins )['kind'] ) {
+			if ( ! self::autoloadAllowed( DatabaseAudit::fullOwner( $name, $plugins, $themes, $known )['kind'], (int) ( $sizes[ $name ] ?? 0 ) ) ) {
 				/* translators: %s: opción */
-				return new \WP_Error( 'itb_option', sprintf( __( '%s no es de un plugin inactivo: no se toca.', 'imagina-turbo' ), $name ), [ 'status' => 400 ] );
+				return new \WP_Error( 'itb_option', sprintf( __( '%s es del núcleo, de algo instalado o de un prefijo compartido: no se toca.', 'imagina-turbo' ), $name ), [ 'status' => 400 ] );
 			}
 		}
+		return $this->autoloadOff( 'autoload', $batch, $names );
+	}
+
+	/**
+	 * Se puede quitar del autoload a mano: plugin inactivo, huérfana o grande sin dueño (función pura).
+	 */
+	public static function autoloadAllowed( string $kind, int $bytes ): bool {
+		return in_array( $kind, [ 'inactive', 'orphan' ], true ) || ( 'unknown' === $kind && $bytes >= OptionOwners::BIG_UNKNOWN );
+	}
+
+	/**
+	 * Opciones de plugins y temas que ya no están instalados, por grupo de origen (0.27.0). La lista se
+	 * recalcula aquí: lo que mande el admin solo elige grupos. «delete» solo con grupos confirmados (los
+	 * de prefijos que también traen otros plugins o temas dentro solo se quitan del autoload).
+	 *
+	 * @param string       $mode   autoload o delete.
+	 * @param list<string> $groups Grupos elegidos.
+	 * @return Outcome|\WP_Error
+	 */
+	public function orphans( string $mode, array $groups ): array|\WP_Error {
+		$batch  = self::batchId();
+		$groups = array_values( array_unique( array_filter( $groups, 'is_string' ) ) );
+		if ( [] === $groups ) {
+			return new \WP_Error( 'itb_groups', __( 'Elige al menos un grupo.', 'imagina-turbo' ), [ 'status' => 400 ] );
+		}
+		$rows = array_values( array_filter( $this->audit->classifyAll()['orphans'], static fn( array $r ): bool => in_array( $r['group'], $groups, true ) ) );
+		if ( 'delete' === $mode ) {
+			foreach ( $rows as $row ) {
+				if ( ! $row['delete'] ) {
+					/* translators: %s: plugin o tema */
+					return new \WP_Error( 'itb_group', sprintf( __( 'Las opciones de %s solo se pueden quitar del autoload: su prefijo lo usan también otros plugins o temas.', 'imagina-turbo' ), $row['group_name'] ), [ 'status' => 400 ] );
+				}
+			}
+			$names = array_slice( array_column( $rows, 'name' ), 0, self::BATCH );
+			$full  = $this->optionRows( $names );
+			$saved = $this->backups->save( $batch, 'orphans_delete', 'options', 'insert', $full );
+			$done  = count( $full ) === $saved && [] !== $full ? $this->deleteIn( $this->db->options, 'option_name', array_column( $full, 'option_name' ) ) : 0;
+			wp_cache_delete( 'alloptions', 'options' );
+			wp_cache_delete( 'notoptions', 'options' );
+			foreach ( $names as $name ) {
+				wp_cache_delete( $name, 'options' );
+			}
+			return $this->finish( 'orphans_delete', $batch, $done, $saved, count( $rows ) > self::BATCH );
+		}
+		$auto = array_values( array_filter( $rows, static fn( array $r ): bool => $r['autoload'] ) );
+		return $this->autoloadOff( 'orphans_autoload', $batch, array_slice( array_column( $auto, 'name' ), 0, self::BATCH ), count( $auto ) > self::BATCH );
+	}
+
+	/**
+	 * Quita del autoload, con respaldo de su valor anterior.
+	 *
+	 * @param list<string> $names Opciones.
+	 * @return Outcome
+	 */
+	private function autoloadOff( string $action, string $batch, array $names, bool $more = false ): array {
 		$values = DatabaseAudit::autoloadValues();
-		$rows   = array_values( array_filter( $this->optionRows( array_slice( $names, 0, 200 ), false ), static fn( array $r ): bool => in_array( (string) $r['autoload'], $values, true ) ) );
-		$saved  = $this->backups->save( $batch, 'autoload', 'options', 'update', $rows );
+		$rows   = array_values( array_filter( $this->optionRows( $names, false ), static fn( array $r ): bool => in_array( (string) $r['autoload'], $values, true ) ) );
+		$saved  = $this->backups->save( $batch, $action, 'options', 'update', $rows );
 		$done   = 0;
 		if ( count( $rows ) === $saved && [] !== $rows ) {
 			$changed = array_column( $rows, 'option_name' );
@@ -173,7 +233,29 @@ final class DatabaseActions {
 			$done = count( $changed );
 		}
 		wp_cache_delete( 'alloptions', 'options' );
-		return $this->finish( 'autoload', $batch, $done, $saved, false );
+		return $this->finish( $action, $batch, $done, $saved, $more );
+	}
+
+	/**
+	 * Tamaño de cada opción.
+	 *
+	 * @param list<string> $names Nombres.
+	 * @return list<array{option_name: string, bytes: int}>
+	 */
+	private function sizes( array $names ): array {
+		$out = [];
+		foreach ( array_chunk( $names, 200 ) as $chunk ) {
+			$marks = implode( ',', array_fill( 0, count( $chunk ), '%s' ) );
+			$sql   = $this->db->prepare( "SELECT option_name, LENGTH(option_value) AS bytes FROM %i WHERE option_name IN ({$marks})", $this->db->options, ...$chunk ); // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- marcadores generados.
+			$rows  = null === $sql ? [] : $this->db->get_results( $sql, ARRAY_A );
+			foreach ( is_array( $rows ) ? $rows : [] as $row ) {
+				$out[] = [
+					'option_name' => (string) $row['option_name'],
+					'bytes'       => (int) $row['bytes'],
+				];
+			}
+		}
+		return $out;
 	}
 
 	/**

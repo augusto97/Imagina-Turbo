@@ -901,9 +901,37 @@ export interface ScriptLoadingStatus {
 	cache_delays: boolean;
 }
 
+export type DbOwnerKind = 'core' | 'active' | 'inactive' | 'theme' | 'installed' | 'ambiguous' | 'orphan' | 'unknown';
+
+export interface DbOrphanGroup {
+	id: string;
+	name: string;
+	type: 'plugin' | 'theme' | 'infection';
+	count: number;
+	bytes: number;
+	autoload_count: number;
+	autoload_bytes: number;
+	delete: boolean;
+	examples: string[];
+}
+
+export interface DbSpam {
+	option: string;
+	bytes: number;
+	autoload: boolean;
+	slugs: string[];
+	words: string[];
+	redirects: number;
+	url_format: string;
+	urls: { url: string; code: number }[];
+}
+
 export interface DbAudit {
 	generated_at: number;
-	autoload: { count: number; bytes: number; top: { name: string; bytes: number; owner: 'core' | 'active' | 'inactive' | 'unknown'; plugin: string }[] };
+	autoload: { count: number; bytes: number; top: { name: string; bytes: number; owner: DbOwnerKind; plugin: string }[] };
+	orphan_options?: { count: number; bytes: number; autoload_count: number; autoload_bytes: number; groups: DbOrphanGroup[] };
+	big_unknown?: { name: string; bytes: number; preview: string }[];
+	security?: { spam: DbSpam[]; scanners: string[] };
 	inactive_options: { count: number; bytes: number; autoloaded: number; items: { name: string; bytes: number; autoload: boolean; plugin: string }[] };
 	transients: { expired: number; object_cache: boolean };
 	action_scheduler: { available: boolean; old: number; complete: number; failed: number; canceled: number; pending: number; total: number; logs: number };

@@ -275,6 +275,11 @@ final class Diagnostics {
 		foreach ( AssetCheck::alerts( AssetCheck::last(), time() ) as $alert ) {
 			$alerts[] = $alert;
 		}
+		// Autoload pesado y restos de infecciones en la base de datos (0.27.0, de la última auditoría).
+		$audit = get_option( \ImaginaTurbo\Modules\Database\DatabaseAudit::OPTION, null );
+		foreach ( \ImaginaTurbo\Modules\Database\DatabaseAudit::alerts( is_array( $audit ) ? $audit : null, time() ) as $alert ) {
+			$alerts[] = $alert;
+		}
 		if ( true === ( $license['protected'] ?? false ) && false === ( $license['licensed'] ?? null ) ) {
 			$add( 'error', 'license', __( 'La licencia de Imagina Turbo no está activa.', 'imagina-turbo' ) );
 		}

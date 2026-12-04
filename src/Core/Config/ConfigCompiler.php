@@ -497,9 +497,10 @@ final class ConfigCompiler {
 	private function cacheConfig( array $env, ?array $compat, array $bypassPaths = [], ?array $custom = null, array $active = [] ): array {
 		$plugin  = $env['cache_plugin'] ?? null;
 		$adapter = match ( $plugin ) {
-			'litespeed-cache' => 'litespeed',
-			'wp-rocket'       => 'wp-rocket',
-			default           => 'none',
+			'litespeed-cache'  => 'litespeed',
+			'wp-rocket'        => 'wp-rocket',
+			'super-page-cache' => 'super-page-cache',
+			default            => 'none',
 		};
 		$server = is_array( $env['server'] ?? null ) && is_string( $env['server']['family'] ?? null ) ? $env['server']['family'] : 'unknown';
 		return [
@@ -512,7 +513,8 @@ final class ConfigCompiler {
 			'adapter'         => $adapter,
 			'server'          => $server,
 			// Con WP Rocket fuera de Apache, sus aciertos no llevan cabeceras: el HTML no se deja en el edge.
-			'edge_html'       => 'wp-rocket' !== $adapter || 'apache' === $server,
+			// Super Page Cache es dueño del borde (su regla de caché y su s-maxage): sin cabeceras propias.
+			'edge_html'       => 'super-page-cache' !== $adapter && ( 'wp-rocket' !== $adapter || 'apache' === $server ),
 			// El plugin de caché guarda una copia para móviles: el edge también debe separar por dispositivo.
 			'mobile_split'    => self::mobileSplit( $adapter ),
 			// Variantes por cookie en el edge (0.18.0, Transform Rule + vary en la regla del HTML).

@@ -18,6 +18,7 @@ final class OverlapGuard {
 	private const SUPPORTED_CACHE = [
 		'wp-rocket/wp-rocket.php'             => 'wp-rocket',
 		'litespeed-cache/litespeed-cache.php' => 'litespeed-cache',
+		'wp-cloudflare-page-cache/wp-cloudflare-super-page-cache.php' => 'super-page-cache',
 	];
 
 	/** Categorías de la matriz que apagan un módulo entero. */

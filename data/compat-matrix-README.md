@@ -2,7 +2,7 @@
 
 Generada el 2026-10-12 a partir de WP Rocket 3.23.5.1 y Perfmatters 2.6.9 (ambos GPLv2+). Los datos se reestructuraron a un esquema propio; no se copió código.
 
-Versión de los datos: 1.1.0 (2026-10-13).
+Versión de los datos: 1.2.0 (2026-12-04).
 
 ## Contenido de `compat-matrix-v1.json`
 
@@ -38,6 +38,21 @@ Versión de los datos: 1.1.0 (2026-10-13).
 | `overlapping_plugins.*[].coordinate` | `true` = se coordina, nunca es conflicto (LiteSpeed Cache, plugin oficial de Cloudflare). |
 
 Cambios de datos en 1.1.0: valores en texto libre convertidos a datos procesables (`pa_*`, cookie de Polylang, condición de WPML por parámetro); `generic_legacy_optimizers` ya no repite los plugins de `cache_or_full_optimization` (incluía LiteSpeed Cache, que se coordina).
+
+### Campos agregados en 1.2.0
+
+`option_owners`: dueños conocidos de opciones de `wp_options`, para que la auditoría de base de datos encuentre lo que dejaron los plugins y temas que **ya no están instalados** (la atribución por carpeta solo ve los instalados).
+
+| Campo | Uso |
+|---|---|
+| `ambiguous[]` | Prefijos que nunca se atribuyen: los comparten varios plugins (`edd_` de los actualizadores EDD, `fs_`/`freemius` de Freemius, `puc_`, `redux`, `client_`) o los usa Imagina Turbo (`itb_`, `perfmatters` para importar ajustes) o el núcleo (`theme_mods_`, `widget_`). |
+| `entries[].id` | `plugin:{slug}` o `theme:{slug}`. Es el grupo que ve el admin y el que viaja en la acción `orphans_*`. |
+| `entries[].plugins` / `themes` | Carpetas del plugin o del tema. Cuenta la familia: `woocommerce` cubre `woocommerce-payments`, y un tema cubre su tema hijo (`jupiter` → `jupiter-child`). Si cualquiera está instalado, nada de la entrada es huérfano. |
+| `entries[].prefixes` | Prefijos de las opciones (3 caracteres o más, en minúsculas). Gana el más largo. Si un prefijo coincide con la carpeta de otra cosa instalada (`pdt_` con un plugin `pdt-…`), se trata como compartido. |
+| `entries[].names` | Nombres exactos (`redux_builder_amp`, `wp_reset`). Ganan a un prefijo compartido. |
+| `entries[].delete` | `false`: el grupo solo se puede quitar del autoload, no borrar (prefijos que también traen temas o plugins de terceros dentro: `option_tree`, `jetpack`). |
+
+Para añadir un plugin o un tema basta con una entrada nueva. Mientras no exista el endpoint de la matriz en el hub (`/v1/compat/latest`, sin implementar), la tabla viaja con cada versión del plugin.
 
 ### Qué es dato fuerte y qué hay que validar
 

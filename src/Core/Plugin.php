@@ -35,6 +35,7 @@ use ImaginaTurbo\Licensing\ImaginaUpdater;
 use ImaginaTurbo\Modules\CacheCoordinator\Adapters\CacheAdapter;
 use ImaginaTurbo\Modules\CacheCoordinator\Adapters\LiteSpeedAdapter;
 use ImaginaTurbo\Modules\CacheCoordinator\Adapters\NullAdapter;
+use ImaginaTurbo\Modules\CacheCoordinator\Adapters\SuperPageCacheAdapter;
 use ImaginaTurbo\Modules\CacheCoordinator\Adapters\WpRocketAdapter;
 use ImaginaTurbo\Modules\CacheCoordinator\CacheModule;
 use ImaginaTurbo\Modules\CacheCoordinator\Cacheability;
@@ -51,6 +52,8 @@ use ImaginaTurbo\Modules\CacheCoordinator\Edge\EdgePurger;
 use ImaginaTurbo\Modules\CacheCoordinator\Edge\NullEdgePurger;
 use ImaginaTurbo\Modules\CacheCoordinator\NonceRefresh;
 use ImaginaTurbo\Modules\CacheCoordinator\Purger;
+use ImaginaTurbo\Modules\CacheCoordinator\PurgeRequest;
+use ImaginaTurbo\Modules\CacheCoordinator\HtmlSettingsWatch;
 use ImaginaTurbo\Modules\CacheCoordinator\PurgeWorker;
 use ImaginaTurbo\Modules\CacheCoordinator\ServerCaches;
 use ImaginaTurbo\Modules\CacheCoordinator\TagBuilder;
@@ -172,6 +175,17 @@ final class Plugin {
 			)
 		);
 		add_action( Jobs::ASSET_CHECK, fn() => $this->whenActive( static fn() => AssetCheck::run() ) );
+		// Ajustes que cambian el HTML (0.27.0): una purga completa para no seguir sirviendo HTML de antes.
+		add_action( Jobs::CONFIG_PURGE, fn() => $this->whenActive( fn() => $this->configPurge() ) );
+		add_action(
+			Jobs::LOOPBACK_CHECK,
+			static function (): void {
+				HostingProfile::loopback();
+			}
+		);
+		if ( RequestType::FrontendHtml !== $type ) {
+			HtmlSettingsWatch::register();
+		}
 		add_action( Jobs::PURGE_FLUSH, fn() => $this->whenCache( fn() => $this->container->get( PurgeWorker::class )->run() ) );
 		add_action( Jobs::WARM, fn() => $this->whenCache( fn() => $this->container->get( Warmer::class )->run() ) );
 		add_action( Jobs::WARM_SEED, fn() => $this->whenCache( fn() => $this->container->get( Warmer::class )->seed() ) );
@@ -363,6 +377,23 @@ final class Plugin {
 	/**
 	 * Tarea diaria: retención de eventos (180 días), muestras (48 h) y agregados (30 días).
 	 */
+	/**
+	 * Purga completa tras cambiar ajustes que modifican el HTML (programada por HtmlSettingsWatch).
+	 */
+	public function configPurge(): void {
+		$changed = get_transient( HtmlSettingsWatch::PENDING );
+		delete_transient( HtmlSettingsWatch::PENDING );
+		$purger = $this->container->get( Purger::class );
+		$purger->purge( PurgeRequest::all( 'settings' ) );
+		$purger->flushToQueue();
+		$this->container->get( EventLog::class )->info(
+			'cache',
+			'config_purge',
+			__( 'Caché purgada: cambiaron ajustes que modifican el HTML de las páginas.', 'imagina-turbo' ),
+			[ 'changed' => is_array( $changed ) ? $changed : [] ]
+		);
+	}
+
 	public function dailyCleanup(): void {
 		$this->container->get( EventLog::class )->purge();
 		$this->container->get( SampleRepository::class )->deleteOlderThan( SampleRepository::RETENTION_HOURS );
@@ -557,6 +588,7 @@ final class Plugin {
 				return match ( $cache['adapter'] ) {
 					'litespeed' => new LiteSpeedAdapter( $c->get( TagBuilder::class ) ),
 					'wp-rocket' => new WpRocketAdapter( $cache['server'], 'headers' === $cache['mode'] ? Cacheability::edgeHeader( true, $cache['nonce_refresh'] ? $cache['edge_ttl'] : min( $cache['edge_ttl'], Cacheability::MAX_TTL_WITHOUT_NONCE_REFRESH ), $cache['swr'], $cache['sie'] ) : '' ),
+					'super-page-cache' => new SuperPageCacheAdapter(),
 					default     => new NullAdapter(),
 				};
 			}
@@ -736,9 +768,9 @@ final class Plugin {
 		);
 		$c->set(
 			DatabaseAudit::class,
-			static function (): DatabaseAudit {
+			static function () use ( $dir ): DatabaseAudit {
 				global $wpdb;
-				return new DatabaseAudit( $wpdb );
+				return new DatabaseAudit( $wpdb, $dir . '/data/compat-matrix-v1.json' );
 			}
 		);
 		$c->set(
@@ -748,7 +780,7 @@ final class Plugin {
 				return new DatabaseActions( $wpdb, $c->get( DbBackupRepository::class ), $c->get( DatabaseAudit::class ), $c->get( EventLog::class ) );
 			}
 		);
-		$c->set( DatabaseService::class, static fn( Container $c ): DatabaseService => new DatabaseService( $c->get( Settings::class ), $c->get( DatabaseActions::class ), $c->get( DbBackupRepository::class ) ) );
+		$c->set( DatabaseService::class, static fn( Container $c ): DatabaseService => new DatabaseService( $c->get( Settings::class ), $c->get( DatabaseActions::class ), $c->get( DbBackupRepository::class ), $c->get( DatabaseAudit::class ) ) );
 		$c->set( MuLoaderInstaller::class, static fn(): MuLoaderInstaller => new MuLoaderInstaller( $dir, WPMU_PLUGIN_DIR ) );
 		$c->set( Jobs::class, static fn(): Jobs => new Jobs() );
 		$c->set(

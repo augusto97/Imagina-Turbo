@@ -152,6 +152,9 @@ final class Matrix {
 		if ( isset( $data['overlapping_plugins'] ) && ! is_array( $data['overlapping_plugins'] ) ) {
 			throw new MatrixException( 'overlapping_plugins debe ser un objeto.' );
 		}
+		if ( isset( $data['option_owners'] ) && ! is_array( $data['option_owners'] ) ) {
+			throw new MatrixException( 'option_owners debe ser un objeto.' );
+		}
 	}
 
 	/**
@@ -223,6 +226,17 @@ final class Matrix {
 			}
 		}
 		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * Dueños conocidos de opciones de wp_options (1.2.0): prefijos por plugin o tema, para encontrar las
+	 * opciones de lo que ya no está instalado. La lee OptionOwners, que ignora lo que no tenga la forma.
+	 *
+	 * @return array<mixed>
+	 */
+	public function optionOwners(): array {
+		$section = $this->data['option_owners'] ?? [];
+		return is_array( $section ) ? $section : [];
 	}
 
 	/**

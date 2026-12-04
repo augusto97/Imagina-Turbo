@@ -51,6 +51,12 @@ final class Jobs {
 	/** Recursos del sitio (0.26.0): ¿cargan los CSS, JS e imágenes propios? Puntual: a diario y tras purgar todo. */
 	public const ASSET_CHECK = 'itb_asset_check';
 
+	/** Purga completa un minuto después de cambiar ajustes que modifican el HTML (0.27.0). Puntual. */
+	public const CONFIG_PURGE = 'itb_config_purge';
+
+	/** Repetir la prueba de loopback (informe de una versión anterior, 0.27.0). Puntual. */
+	public const LOOPBACK_CHECK = 'itb_loopback_check';
+
 	/** Verificador externo: avisos de la corrida nocturna (0.20.0). */
 	public const DAILY_VERIFIER = 'itb_verifier_daily';
 
@@ -106,7 +112,7 @@ final class Jobs {
 		if ( function_exists( 'as_unschedule_all_actions' ) && self::actionSchedulerReady() ) {
 			as_unschedule_all_actions( '', [], self::GROUP );
 		}
-		foreach ( array_merge( array_keys( self::recurring() ), [ self::PURGE_FLUSH, self::WARM, self::WARM_SEED, self::ASSET_CHECK ] ) as $hook ) {
+		foreach ( array_merge( array_keys( self::recurring() ), [ self::PURGE_FLUSH, self::WARM, self::WARM_SEED, self::ASSET_CHECK, self::CONFIG_PURGE, self::LOOPBACK_CHECK ] ) as $hook ) {
 			wp_clear_scheduled_hook( $hook );
 		}
 	}

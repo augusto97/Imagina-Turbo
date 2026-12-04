@@ -16,7 +16,7 @@ use ImaginaTurbo\Modules\CacheCoordinator\PurgeRequest;
  */
 interface CacheAdapter {
 
-	/** 'litespeed', 'wp-rocket' o 'none'. */
+	/** 'litespeed', 'wp-rocket', 'super-page-cache' o 'none'. */
 	public function id(): string;
 
 	/**

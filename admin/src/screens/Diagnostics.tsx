@@ -12,6 +12,7 @@ import { config } from '@/lib/config';
 import { __ } from '@/lib/i18n';
 import { useAction } from '@/lib/queries';
 import { useRouter } from '@/lib/router';
+import { StalePurgeButton } from './Panel';
 import type { AssetCheckReport, AuditReport, HostingProfileSetting, HostingStatus, ImageAuditReport, ImageItem, Period, PerVisitReport, PhaseCost, PlatformCheck, PlatformReport, PluginCost, ProfilerSummary, RouteCost, Sampling, WorkersReport } from '@/lib/types';
 import { cn, formatDate, safeHref } from '@/lib/utils';
 
@@ -623,7 +624,8 @@ function HostingCard() {
 	const done = ( s: HostingStatus ) => client.setQueryData( [ 'hosting' ], s );
 	const d = data?.detected;
 	const lb = data?.loopback;
-	const failed = lb?.checks.filter( ( c ) => c.status !== 'ok' ) ?? [];
+	const failed = lb && ! lb.outdated ? lb.checks.filter( ( c ) => c.status !== 'ok' && c.impact !== 'none' ) : [];
+	const internalOnly = failed.length > 0 && failed.every( ( c ) => c.impact === 'internal' );
 	const minutes = data && data.cron.last > 0 ? Math.round( ( Date.now() / 1000 - data.cron.last ) / 60 ) : -1;
 	return (
 		<Card>
@@ -697,23 +699,37 @@ function HostingCard() {
 							</div>
 							{ test.error && <Notice level="error">{ test.error.message }</Notice> }
 							{ ! lb && <span className="itb:text-xs itb:text-zinc-500">{ __( 'Pide la portada, la API REST, admin-ajax y wp-cron.php como un visitante, igual que el recalentado y los experimentos. Se repite sola una vez al día.' ) }</span> }
+							{ lb?.outdated && <span className="itb:text-xs itb:text-zinc-500">{ __( 'Esta prueba es de una versión anterior y se repite sola en un minuto. Pulsa «Probar ahora» para verla ya.' ) }</span> }
 							{ lb && (
-								<ul className="itb:m-0 itb:flex itb:list-none itb:flex-col itb:gap-1 itb:p-0">
+								<ul className="itb:m-0 itb:flex itb:list-none itb:flex-col itb:gap-1.5 itb:p-0">
 									{ lb.checks.map( ( c ) => (
-										<li key={ c.id } className="itb:flex itb:flex-wrap itb:items-center itb:gap-2">
-											<Badge tone={ c.status === 'ok' ? 'green' : c.status === 'limit' || c.status === 'busy' || c.status === 'redirect' ? 'amber' : 'red' }>{ c.status === 'ok' ? __( 'Bien' ) : c.code ? `HTTP ${ c.code }` : __( 'Sin conexión' ) }</Badge>
-											<span className="itb:font-medium">{ CHECK_NAMES[ c.id ] ?? c.id }</span>
-											<span className="itb:text-xs itb:text-zinc-500">{ `${ c.message } ${ c.ms } ms` }</span>
+										<li key={ c.id } className="itb:flex itb:flex-col itb:gap-0.5">
+											<div className="itb:flex itb:flex-wrap itb:items-center itb:gap-2">
+												<Badge tone={ c.status === 'ok' ? 'green' : c.impact === 'none' || c.impact === 'internal' ? 'neutral' : c.status === 'limit' || c.status === 'busy' || c.status === 'redirect' ? 'amber' : 'red' }>{ c.status === 'ok' ? __( 'Bien' ) : c.code ? `HTTP ${ c.code }` : __( 'Sin conexión' ) }</Badge>
+												<span className="itb:font-medium">{ CHECK_NAMES[ c.id ] ?? c.id }</span>
+												{ c.impact === 'none' && <Badge tone="neutral">{ __( 'No se usa' ) }</Badge> }
+												{ c.impact === 'internal' && <Badge tone="neutral">{ __( 'No afecta a los visitantes' ) }</Badge> }
+												<span className="itb:text-xs itb:text-zinc-500">{ `${ c.message } ${ c.ms } ms` }</span>
+											</div>
+											<span className="itb:break-all itb:font-mono itb:text-[11px] itb:text-zinc-500">
+												{ c.url }
+												{ c.status !== 'ok' && c.location ? ` → ${ c.location }` : '' }
+												{ c.followed ? ` (${ __( 'se siguió una redirección' ) } ${ c.followed } ${ __( 'a la misma dirección' ) })` : '' }
+											</span>
 										</li>
 									) ) }
 								</ul>
 							) }
 							{ failed.length > 0 && (
-								<Notice level="warning">
+								<Notice level={ internalOnly ? 'info' : 'warning' }>
 									<div className="itb:flex itb:flex-col itb:gap-1">
-										<span className="itb:font-medium">{ __( 'Qué queda limitado' ) }</span>
+										<span className="itb:font-medium">{ internalOnly ? __( 'Qué queda sin probar' ) : __( 'Qué queda limitado' ) }</span>
 										{ failed.map( ( c ) => (
-											<span key={ c.id }>{ `${ CHECK_NAMES[ c.id ] ?? c.id }: ${ data.affects[ c.id ] }` }</span>
+											<span key={ c.id }>
+												{ `${ CHECK_NAMES[ c.id ] ?? c.id }: ${ data.affects[ c.id ] }` }
+												{ c.impact === 'internal' ? ` ${ __( 'El HTML público no usa admin-ajax.php ni admin-post.php: a los visitantes no les afecta.' ) }` : '' }
+												{ c.impact === 'visitors' ? ` ${ __( 'El HTML público sí usa admin-ajax.php o admin-post.php: a los visitantes que no han iniciado sesión en Access también les falla.' ) }` : '' }
+											</span>
 										) ) }
 										<span className="itb:mt-1 itb:font-medium">{ __( 'Qué hacer' ) }</span>
 										{ [ ...new Set( failed.map( ( c ) => data.advice[ c.status ] ).filter( Boolean ) ) ].map( ( a ) => (
@@ -769,6 +785,13 @@ function SiteAssetsCard() {
 						{ failedPages.length > 0 && (
 							<Notice level="warning">{ `${ __( 'No se pudieron revisar' ) }: ${ failedPages.map( ( p ) => `${ p.label }${ p.device === 'mobile' ? ` (${ __( 'móvil' ) })` : '' } (${ p.status ? `HTTP ${ p.status }` : __( 'sin conexión' ) })` ).join( ', ' ) }.` }</Notice>
 						) }
+						{ r.stale && r.stale.missing.length > 0 && (
+							<Notice level="warning">
+								{ `${ __( 'La caché sirve una portada de antes de Imagina Turbo: le faltan' ) } ${ r.stale.missing.join( ', ' ) } ${ __( 'que la página recién generada sí trae' ) }${ r.stale.cache_status ? ` (Cloudflare: ${ r.stale.cache_status }${ r.stale.age > 0 ? `, ${ __( 'copia de hace' ) } ${ Math.round( r.stale.age / 360 ) / 10 } h` : '' })` : '' }.` }
+								<StalePurgeButton />
+							</Notice>
+						) }
+						{ r.stale && r.stale.missing.length === 0 && <span className="itb:text-xs itb:text-zinc-600">{ __( 'La portada que sirve la caché trae los cargadores de Imagina Turbo.' ) }</span> }
 						{ r.challenged && <Notice level="info">{ __( 'Cloudflare desafía al propio servidor en algunos archivos: esos no se pudieron comprobar (ver Hosting → El sitio llamándose a sí mismo).' ) }</Notice> }
 						{ r.failures.length === 0 ? (
 							<Notice level="success">{ __( 'Todos los archivos revisados cargan.' ) }</Notice>

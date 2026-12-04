@@ -17,7 +17,7 @@ App React montada en `admin.php?page=imagina-turbo`, con navegación lateral. Es
 | **Navegación** | Modo y anticipación (prerender con confirmación), prefetch predictivo, respaldo para Safari y Firefox, View Transitions, prioridad LCP, fachadas y muestra del RUM. Resumen de navegación (especuladas, bfcache), Core Web Vitals p75 por plantilla y dispositivo, lo que el RUM decidió (páginas predichas, imagen LCP) y causas de bfcache con las páginas propias que salen con no-store. |
 | **Assets** | Gestor por ruta (vista tipo script manager): previsualización solo para el admin, reglas con su estado (editables desde 0.23.0), inventario de una página (origen, tamaño, dependientes, pie) y sugerencias de formularios, sliders y WooCommerce. |
 | **Ajustes rápidos** | Escudo del servidor (interruptores, intervalos de Heartbeat, límite de filtros, prueba como visitante), guía de cron del sistema, ajustes con interruptor y riesgo (confirmación para moderados e invasivos) y migración desde Perfmatters. |
-| **Base de datos** | Auditoría (autoload, opciones de plugins inactivos, transients, Action Scheduler, revisiones, postmeta huérfano, HPOS, índices, tablas más grandes), acciones con respaldo, lotes restaurables y limpieza programada. |
+| **Base de datos** | Auditoría (autoload, opciones de plugins inactivos, transients, Action Scheduler, revisiones, postmeta huérfano, HPOS, índices, tablas más grandes), acciones con respaldo, lotes restaurables y limpieza programada. Desde 0.27.0: aviso de restos de infecciones con sus URLs, opciones de plugins y temas desinstalados agrupadas por origen (quitar del autoload o borrar los grupos confirmados) y opciones grandes sin dueño con vista previa. |
 | **Flota** | Plantilla del hub (nombre, versión, lo ignorado), desviaciones con su riesgo, aplicar con confirmación, autorización para los lotes del hub con su endpoint, snapshots con revertir. |
 | **Compatibilidad** | Plugins/tema detectados, reglas de la matriz aplicadas, conflictos y solapamientos, versión de la matriz y firma. |
 | **Registro** | Todos los eventos: cambios, aplicaciones, reversiones, modo seguro, errores de API. Filtros y exportación. |
@@ -54,7 +54,7 @@ Namespace `imagina-turbo/v1`. Todos requieren `manage_options` (o la capacidad p
 | POST | `/plugin-filter/rules/{id}/step` · `/recheck` | Avanza el experimento (presupuesto de ~12 s; se repite hasta terminar) · revisa una regla activa con 5 pares |
 | POST / DELETE | `/plugin-filter/rules/{id}/disable` · `/plugin-filter/rules/{id}` | Desactivar · eliminar (recompila y registra) |
 | PUT | `/plugin-filter/rules/{id}` | (0.23.0) `{plugins, all_methods?, probes?}`: edita la regla de ese endpoint (el endpoint no cambia). Mismas validaciones que al crear; vuelve a prueba con la evidencia a cero y conserva `created_at` |
-| GET | `/cache/status` | Adaptador detectado, ajustes, cola, última sincronización, recalentado |
+| GET | `/cache/status` | Adaptador detectado, ajustes, cola, última sincronización, recalentado. Desde 0.27.0, `edge.via`: `super-page-cache` cuando el borde se purga a través de Super Page Cache |
 | GET / PUT | `/hosting` | (0.25.0) Perfil de hosting: detección (panel, CloudLinux, señales, restricciones), ajuste (`{profile: auto\|shared\|dedicated}`, recompila), perfil efectivo, servidor, último loopback con qué afecta cada fallo y qué hacer, estado de WP-Cron y si el hosting frenó el recalentado |
 | GET / POST | `/diagnostics/assets` | (0.26.0) Recursos del sitio: último informe (CSS, JS e imágenes propios que no cargan con su código y páginas, prueba del firewall en las carpetas de caché, 8G en el .htaccess y la línea de excepción) · revisar ahora (una vez cada dos minutos, 429) |
 | POST | `/hosting/loopback` | (0.25.0) Prueba de peticiones del sitio a sí mismo (portada, REST, admin-ajax con la acción `itb_loopback_test`, wp-cron.php) como visitante; como mucho una por minuto (429); queda en el registro |
@@ -105,7 +105,7 @@ Namespace `imagina-turbo/v1`. Todos requieren `manage_options` (o la capacidad p
 | POST | `/assets/preview` | `{on}`: cookie firmada `itb_assets_prev` (HttpOnly, 2 h) para ver las reglas en prueba; purga la caché privada de ese admin (LSCache, WP Rocket) |
 | POST | `/assets/scripts` | Carga de scripts (0.14.0): `script_defer`, `script_defer_exclude` (handles), `script_delay` (patrones), `script_delay_timeout` (0–30 s). Recompila, purga la caché y queda en el registro. `GET /assets/status` lo devuelve en `scripts` junto con `cache_defers` y `cache_delays` |
 | GET / POST | `/db/status` · `/db/audit` | Última auditoría, lotes de respaldo, ajustes · auditar ahora (solo lectura) |
-| POST | `/db/actions/{transients\|action_scheduler\|revisions\|autoload}` | Con el módulo activo y `confirm` (428). `autoload` recibe `options[]` y solo acepta opciones atribuidas a plugins inactivos |
+| POST | `/db/actions/{transients\|action_scheduler\|revisions\|autoload\|orphans_autoload\|orphans_delete}` | Con el módulo activo y `confirm` (428). `autoload` recibe `options[]` y acepta opciones de plugins inactivos, de plugins o temas desinstalados y, desde 0.27.0, grandes sin dueño (20 KB o más); nunca del núcleo, de algo instalado ni de prefijos compartidos (400). `orphans_*` (0.27.0) reciben `groups[]` (ids de la auditoría, `plugin:…`, `theme:…` o `infection`): la lista de opciones se recalcula en el servidor; `orphans_delete` rechaza (400) un grupo que solo admite autoload |
 | POST / PUT | `/db/restore/{lote}` · `/db/settings` | Restaurar un lote (`confirm`) · `db_keep_revisions`, `db_schedule`, `db_schedule_days`, `db_as_retention` (0, o 3–30 días de historial de Action Scheduler) |
 | GET / POST | `/fleet/status` · `/fleet/sync` | Plantilla, desviaciones, última aplicación, autorización del hub y snapshots · consultar el hub ahora |
 | POST | `/fleet/apply` · `/fleet/revert/{id}` | Aplicar la plantilla (`confirm`, 428) · volver a los ajustes de un snapshot (`confirm`) |
@@ -139,7 +139,7 @@ Todas las rutas del admin envían `litespeed_control_set_nocache` (LSCache, con 
 | `itb_purge_state` | Última sincronización de purgas (hora, qué, resultado; desde 0.24.0 también el de Varnish y nginx en `server`) |
 | `itb_cron_seen` · `itb_cron_watch` | (0.25.0) Última ejecución del cron (como mucho cada 5 minutos): `wp-cron.php`, `wp cron event run` de WP-CLI o la cola de Action Scheduler desde la consola; y desde cuándo se vigila: avisan si la tarea del sistema no corre |
 | `itb_asset_check` | (0.26.0) Último informe de Recursos del sitio (no autoload) |
-| `itb_loopback_check` | (0.25.0) Última prueba de peticiones del sitio a sí mismo: hora, si todo respondió, IP del servidor y cada prueba |
+| `itb_loopback_check` | (0.25.0) Última prueba de peticiones del sitio a sí mismo: hora, si todo respondió, IP del servidor y cada prueba. Desde 0.27.0 (`version: 3`) cada prueba lleva `url`, `location`, `followed` e `impact` (`visitors`, `internal` o `none`), y los estados `timeout`, `redirect_host`, `access` y `unexpected` |
 | `itb_server_cache_detect` | (0.24.0) Última detección de cachés del servidor: hora, si se vio Varnish o nginx, las cabeceras y el error |
 | `itb_warm_state` | Estado del recalentado (contadores, última pausa por carga) |
 | `itb_cf_analytics` | Últimas analíticas del edge (24 h) |
@@ -158,7 +158,7 @@ Todas las rutas del admin envían `litespeed_control_set_nocache` (LSCache, con 
 | `itb_rum_insights` | Lo que decidió la tarea diaria del RUM: páginas predichas por plantilla, imagen LCP por plantilla (con su id de adjunto o `featured`) y fuentes del primer render por plantilla (0.15.0) |
 | `itb_filter_rules` | Reglas de carga condicional: clave, plugins, métodos, peticiones de prueba, estado (`testing`, `active`, `failed`, `disabled`), motivo y evidencia |
 | `itb_asset_rules` | Reglas del gestor de assets: handle, tipo, modo (`never`/`only`), plantillas, ids, tipos de contenido, estado (`testing`, `active`, `disabled`), quién y cuándo la verificó |
-| `itb_db_audit` | Última auditoría de la base de datos |
+| `itb_db_audit` | Última auditoría de la base de datos. Desde 0.27.0 con `orphan_options` (totales y `groups[]`: id, nombre, tipo, cantidad, peso, peso con autoload, si se puede borrar y ejemplos), `big_unknown[]` (nombre, peso, vista previa) y `security` (`spam[]` con la opción, slugs, palabras, redirecciones y el código de sus URLs; `scanners[]` activos). Se repite cada semana en la tarea diaria |
 | `itb_frag_verify` | Última verificación de la caché de fragmentos (hora, si pasó y el resultado por página). Sin autoload. Las copias viven en la caché de objetos, grupo `itb_frag` (`gen`, `m…` menús, `a…` AJAX) |
 | `itb_db_schedule_state` | Última ejecución de la limpieza programada y sus resultados |
 | `itb_fleet` | Plantilla de flota recibida (tal como llegó), desviaciones, error de la última consulta, última aplicación y resumen para la telemetría |

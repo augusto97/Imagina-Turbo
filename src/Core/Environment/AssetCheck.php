@@ -35,7 +35,8 @@ use ImaginaTurbo\Verifier\VerifierService;
  * @phpstan-type Asset array{url: string, type: string}
  * @phpstan-type Failure array{url: string, type: string, status: int, kind: string, pages: list<string>}
  * @phpstan-type Probe array{id: string, label: string, control: int, signatures: array<string, int>, blocked: bool}
- * @phpstan-type Report array{at: int, pages: list<array{label: string, path: string, device: string, status: int}>, checked: int, skipped: int, failures: list<Failure>, challenged: bool, firewall: array{probes: list<Probe>, blocked: bool, eight_g: array{found: bool, exception: bool}, line: string}}
+ * @phpstan-type Stale array{missing: list<string>, cache_status: string, age: int}
+ * @phpstan-type Report array{at: int, pages: list<array{label: string, path: string, device: string, status: int}>, checked: int, skipped: int, failures: list<Failure>, challenged: bool, firewall: array{probes: list<Probe>, blocked: bool, eight_g: array{found: bool, exception: bool}, line: string}, stale: Stale|null}
  */
 final class AssetCheck {
 
@@ -49,6 +50,13 @@ final class AssetCheck {
 
 	/** Un informe más viejo que esto ya no da alertas. */
 	public const MAX_AGE = 3 * 86400;
+
+	/**
+	 * Cargadores que Imagina Turbo imprime en toda página para un visitante (RUM y navegación
+	 * instantánea). Si la portada fresca los trae y la que sirve la caché no, la caché guarda HTML de
+	 * antes de Imagina Turbo (0.27.0, imaginalaweb.com: 42 h en Cloudflare sin ellos).
+	 */
+	public const LOADERS = [ 'itb-rum-loader', 'itb-prefetch-loader' ];
 
 	/** Firmas hexadecimales del 8G v1.5 (bloque REQUEST URI): «40dd1d» y «70bex?». */
 	public const SIGNATURES = [ '70be', '40dd1d' ];
@@ -72,6 +80,7 @@ final class AssetCheck {
 		$host   = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
 		$visits = [];
 		$assets = [];
+		$cached = null;
 		foreach ( $pages ?? self::pages() as $page ) {
 			foreach ( self::UA as $device => $agent ) {
 				$response = wp_remote_get( home_url( $page['url'] ), self::args( $agent, 15, 3, false ) );
@@ -84,6 +93,14 @@ final class AssetCheck {
 				];
 				if ( 200 !== $status || is_wp_error( $response ) ) {
 					continue;
+				}
+				// La portada tal como la sirve la caché, para compararla con una recién generada.
+				if ( '/' === $page['url'] && 'desktop' === $device ) {
+					$cached = [
+						'body'   => (string) wp_remote_retrieve_body( $response ),
+						'status' => self::header( $response, 'cf-cache-status' ),
+						'age'    => (int) self::header( $response, 'age' ),
+					];
 				}
 				foreach ( self::extract( (string) wp_remote_retrieve_body( $response ), home_url( $page['url'] ), $host ) as $asset ) {
 					$assets[ $asset['url'] ]['type']    = $asset['type'];
@@ -123,6 +140,18 @@ final class AssetCheck {
 			];
 		}
 
+		$stale = null;
+		if ( null !== $cached ) {
+			$fresh = wp_remote_get( home_url( '/' ) . '?itb_nc=' . bin2hex( random_bytes( 4 ) ), self::args( self::UA['desktop'], 15, 3, false ) );
+			if ( ! is_wp_error( $fresh ) && 200 === (int) wp_remote_retrieve_response_code( $fresh ) ) {
+				$stale = [
+					'missing'      => self::staleLoaders( (string) $cached['body'], (string) wp_remote_retrieve_body( $fresh ) ),
+					'cache_status' => (string) $cached['status'],
+					'age'          => (int) $cached['age'],
+				];
+			}
+		}
+
 		$report = [
 			'at'         => time(),
 			'pages'      => $visits,
@@ -131,6 +160,7 @@ final class AssetCheck {
 			'failures'   => array_slice( $failures, 0, 50 ),
 			'challenged' => $challenged,
 			'firewall'   => self::firewall(),
+			'stale'      => $stale,
 		];
 		update_option( self::OPTION, $report, false );
 		return $report;
@@ -218,6 +248,22 @@ final class AssetCheck {
 			}
 		}
 		return array_values( $out );
+	}
+
+	/**
+	 * Cargadores de Imagina Turbo que trae la página fresca y no la que sirve la caché (función pura).
+	 *
+	 * @return list<string>
+	 */
+	public static function staleLoaders( string $cachedHtml, string $freshHtml ): array {
+		$missing = [];
+		foreach ( self::LOADERS as $id ) {
+			$pattern = '#\sid\s*=\s*["\']?' . preg_quote( $id, '#' ) . '["\'\s>]#i';
+			if ( 1 === preg_match( $pattern, $freshHtml ) && 1 !== preg_match( $pattern, $cachedHtml ) ) {
+				$missing[] = $id;
+			}
+		}
+		return $missing;
 	}
 
 	/**
@@ -340,6 +386,20 @@ final class AssetCheck {
 				'message' => __( 'Un firewall del servidor bloquea (403) los archivos de caché cuyo nombre contiene «70be» o «40dd1d», dos firmas del firewall 8G. LiteSpeed Cache, Autoptimize y WP Rocket nombran sus CSS y JS combinados con códigos así: tarde o temprano una purga crea uno y esa página se ve sin estilos o sin funciones. Agrega la excepción que muestra Diagnóstico → Recursos del sitio al firewall (el .htaccess o las reglas de reescritura del servidor).', 'imagina-turbo' ),
 			];
 		}
+		$stale = is_array( $report['stale'] ?? null ) ? $report['stale'] : [];
+		if ( [] !== ( $stale['missing'] ?? [] ) ) {
+			$age      = (int) ( $stale['age'] ?? 0 );
+			$alerts[] = [
+				'level'   => 'warning',
+				'code'    => 'stale_html',
+				'message' => sprintf(
+					/* translators: 1: cargadores que faltan, 2: estado de la caché y edad. */
+					__( 'La caché está sirviendo HTML de antes de Imagina Turbo: a la portada que ven los visitantes le faltan %1$s, que la página recién generada sí trae%2$s. Las métricas reales y la navegación instantánea no llegan a los visitantes. Purga toda la caché.', 'imagina-turbo' ),
+					implode( ', ', array_map( 'strval', (array) $stale['missing'] ) ),
+					'' !== (string) ( $stale['cache_status'] ?? '' ) ? sprintf( ' (Cloudflare: %1$s%2$s)', (string) $stale['cache_status'], $age > 0 ? sprintf( ', copia de hace %s h', number_format_i18n( $age / 3600, 1 ) ) : '' ) : ''
+				),
+			];
+		}
 		$counts = [
 			'blocked' => 0,
 			'missing' => 0,
@@ -377,6 +437,16 @@ final class AssetCheck {
 			];
 		}
 		return $alerts;
+	}
+
+	/**
+	 * Una cabecera de la respuesta como texto.
+	 *
+	 * @param array<string, mixed> $response Respuesta.
+	 */
+	private static function header( array $response, string $name ): string {
+		$value = wp_remote_retrieve_header( $response, $name );
+		return is_array( $value ) ? implode( ',', $value ) : $value;
 	}
 
 	/**

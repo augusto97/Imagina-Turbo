@@ -867,3 +867,21 @@ En mujeron.pe el CSS combinado de LiteSpeed Cache no cargaba cuando su nombre co
 - [x] 392 pruebas unitarias (5 nuevas: extracción de recursos del HTML, clasificación, prueba del firewall y nombres con las firmas, 8G y su excepción (comprobada contra la lógica del servidor con rutas de LiteSpeed, Autoptimize y WP Rocket), alertas, y la revisión completa simulando mujeron.pe), PHPStan nivel 8 y PHPCS.
 - [x] Interfaz con la REST simulada: 9 comprobaciones de la tarjeta nueva y las anteriores sin cambios.
 - [ ] En mujeron.pe con la excepción quitada: la revisión marca el CSS bloqueado y la prueba del firewall; con la excepción, todo en verde.
+
+## Versión 0.27.0 (Super Page Cache, Plesk y restos de plugins desinstalados)
+
+En imaginalaweb.com (Plesk + nginx + PHP-FPM 8.4, Cloudflare, Super Page Cache 5.3.11 + Pro) varias detecciones fallaban: el plugin de caché no se reconocía, OPcache salía inactivo, se recomendaba Redis sin servidor, la prueba de loopback fallaba sin causa y la auditoría de base de datos no veía 935 KB de autoload que habían dejado plugins y temas desinstalados (docs/02, secciones 2, 10, 20 y 22).
+
+- Super Page Cache: detección, adaptador de purga con su API (tags traducidos a URLs), sin cabeceras propias del borde, purga completa al cambiar ajustes que tocan el HTML y comparación de la portada en caché con la recién generada (alerta `stale_html`).
+- OPcache activo aunque `opcache_get_status` esté deshabilitada.
+- Redis: se prueba si hay servidor antes de recomendarlo; prioridad baja sin WooCommerce y con caché de página.
+- Loopback: URL pedida y redirección, una redirección a la misma ruta se sigue, Cloudflare Access con el consejo de Zero Trust, consejos por causa y sin aviso de WP-Cron si la tarea del sistema corre.
+- Base de datos: opciones de plugins y temas desinstalados (tabla de prefijos en la matriz 1.2.0) agrupadas por origen, quitar del autoload o borrar con respaldo; opciones grandes sin dueño con vista previa; restos de infecciones (`client_data_run`) con alerta de seguridad; alerta de autoload por encima de ~800 KB con lo recuperable.
+
+**Criterios de aceptación**:
+
+- [x] 408 pruebas unitarias (16 nuevas: detección y adaptador de Super Page Cache, purga al cambiar ajustes, cargadores ausentes en la caché, OPcache, Redis, loopback con Access, www, tiempo agotado y cron del sistema, dueños de opciones con familias y prefijos compartidos, grupos, payload de spam, vista previa y alertas), PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto.
+- [x] Interfaz con la REST simulada: 16 comprobaciones de la pantalla Base de datos (aviso de infección, grupos, «Borrar» solo en grupos confirmados, grupos enviados, opción grande sin dueño) y las anteriores sin cambios.
+- [ ] En imaginalaweb.com: `diagnose_site` muestra Super Page Cache y OPcache activo, sin las alertas de OPcache ni de plugin de caché; el consejo de Redis dice que no hay servidor; el loopback explica Cloudflare Access.
+- [ ] Purgar desde Imagina Turbo y comprobar en la portada `cf-cache-status` MISS y después HIT, con `itb-rum-loader` en el HTML.
+- [ ] En un sitio con restos (una copia de imaginalaweb.com antes de la limpieza): los grupos de Jupiter, GOTMLS, Asset CleanUp y demás salen con su peso; quitar del autoload y restaurar devuelven el estado exacto.

@@ -19,6 +19,7 @@ import { formatDate } from '@/lib/utils';
 const cacheNames: Record<string, string> = {
 	'litespeed-cache': 'LiteSpeed Cache',
 	'wp-rocket': 'WP Rocket',
+	'super-page-cache': 'Super Page Cache',
 };
 
 export function Panel() {
@@ -100,6 +101,7 @@ function PanelContent( { status }: { status: Status } ) {
 						status.alerts.map( ( alert ) => (
 							<Notice key={ alert.code + alert.message } level={ alert.level }>
 								{ alert.message }
+								{ alert.code === 'stale_html' && <StalePurgeButton /> }
 							</Notice>
 						) )
 					) }
@@ -123,7 +125,7 @@ function PanelContent( { status }: { status: Status } ) {
 							<KeyValue label="WooCommerce">{ env.woocommerce.active ? env.woocommerce.version ?? __( 'Activo' ) : __( 'No' ) }</KeyValue>
 							<KeyValue label={ __( 'Idiomas' ) }>{ env.multilingual ?? __( 'Un idioma' ) }</KeyValue>
 							<KeyValue label={ __( 'Caché de objetos' ) }>{ env.object_cache ? __( 'Sí' ) : __( 'No' ) }</KeyValue>
-							<KeyValue label="OPcache">{ env.opcache ? __( 'Sí' ) : __( 'No' ) }</KeyValue>
+							<KeyValue label="OPcache">{ env.opcache ? ( env.opcache_state === 'no_status' ? __( 'Sí (el hosting no deja leer su estado: opcache_get_status deshabilitada)' ) : __( 'Sí' ) ) : __( 'No' ) }</KeyValue>
 							<KeyValue label="WP-Cron">{ env.wp_cron.disabled ? __( 'Cron del sistema' ) : __( 'Por visitas' ) }</KeyValue>
 							<KeyValue label={ __( 'Tema' ) }>{ env.theme.stylesheet }</KeyValue>
 						</dl>
@@ -183,6 +185,22 @@ function cloudflareSummary( proxied: boolean, cf: CfStatus | undefined ): { valu
 	return proxied
 		? { value: __( 'Sin conectar' ), ok: false, hint: __( 'Las visitas pasan por Cloudflare. Conecta un token en la pantalla Cloudflare para purgar el edge y gestionar reglas.' ) }
 		: { value: __( 'No detectado' ), ok: false, hint: __( 'Las visitas no pasan por Cloudflare. Si el sitio lo usa, conéctalo en la pantalla Cloudflare.' ) };
+}
+
+/**
+ * La caché sirve HTML de antes de Imagina Turbo (0.27.0): purgarla desde la alerta.
+ */
+export function StalePurgeButton() {
+	const purge = useAction( () => api( 'cache/purge', 'POST', { type: 'all', value: '', confirm: true } ) );
+	return (
+		<span className="itb:mt-2 itb:flex itb:flex-wrap itb:items-center itb:gap-2">
+			<Button size="sm" variant="outline" disabled={ purge.isPending || purge.isSuccess } onClick={ () => purge.mutate( undefined ) }>
+				{ purge.isPending ? __( 'Purgando…' ) : __( 'Purgar toda la caché' ) }
+			</Button>
+			{ purge.isSuccess && <span className="itb:text-xs">{ __( 'Purgada. La revisión de Recursos del sitio lo vuelve a comprobar en 15 minutos.' ) }</span> }
+			{ purge.error && <span className="itb:text-xs">{ purge.error.message }</span> }
+		</span>
+	);
 }
 
 function SummaryCard( { title, value, ok, warn = false, hint }: { title: string; value: string; ok: boolean; warn?: boolean; hint: string } ) {

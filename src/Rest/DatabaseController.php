@@ -38,7 +38,7 @@ final class DatabaseController extends Controller {
 			}
 		);
 		$this->route(
-			'/db/actions/(?P<action>transients|action_scheduler|revisions|autoload)',
+			'/db/actions/(?P<action>transients|action_scheduler|revisions|autoload|orphans_autoload|orphans_delete)',
 			\WP_REST_Server::CREATABLE,
 			[ $this, 'action' ],
 			[
@@ -53,6 +53,14 @@ final class DatabaseController extends Controller {
 						'maxLength' => 191,
 					],
 					'maxItems' => 200,
+				],
+				'groups'  => [
+					'type'     => 'array',
+					'items'    => [
+						'type'      => 'string',
+						'maxLength' => 100,
+					],
+					'maxItems' => 100,
 				],
 			]
 		);
@@ -141,6 +149,8 @@ final class DatabaseController extends Controller {
 			'transients'       => $actions->transients(),
 			'action_scheduler' => $actions->actionScheduler(),
 			'revisions'        => $actions->revisions( $this->container->get( DatabaseService::class )->keep() ),
+			'orphans_autoload' => $actions->orphans( 'autoload', array_values( array_filter( (array) $request->get_param( 'groups' ), 'is_string' ) ) ),
+			'orphans_delete'   => $actions->orphans( 'delete', array_values( array_filter( (array) $request->get_param( 'groups' ), 'is_string' ) ) ),
 			default            => $actions->autoload( array_values( array_filter( (array) $request->get_param( 'options' ), 'is_string' ) ) ),
 		};
 		if ( is_wp_error( $result ) ) {

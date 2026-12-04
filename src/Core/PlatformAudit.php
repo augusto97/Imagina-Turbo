@@ -97,7 +97,7 @@ final class PlatformAudit {
 			'elementor'   => $elementor,
 			'woodmart'    => $woodmart,
 			'woocommerce' => $woo,
-			'server'      => self::server( $persistent, extension_loaded( 'redis' ) || extension_loaded( 'relay' ) || class_exists( 'Redis' ), $rows, is_plugin_active( 'index-wp-mysql-for-speed/index-wp-mysql-for-speed.php' ) ),
+			'server'      => self::server( $persistent, $persistent ? 'none' : self::redis(), $rows, is_plugin_active( 'index-wp-mysql-for-speed/index-wp-mysql-for-speed.php' ), self::lowObjectCacheBenefit() ),
 		];
 	}
 
@@ -187,20 +187,109 @@ final class PlatformAudit {
 	}
 
 	/**
+	 * Redis en este servidor (0.27.0): la extensión de PHP no basta, tiene que responder un servidor.
+	 * En imaginalaweb.com solo estaba la extensión (6.3.0) y el consejo «actívalo» no servía.
+	 *
+	 * @return string server (responde) | extension (solo la extensión de PHP) | unknown (no se pudo
+	 *                comprobar) | none (ni extensión ni servidor)
+	 */
+	public static function redis(): string {
+		$extension = extension_loaded( 'redis' ) || extension_loaded( 'relay' ) || class_exists( 'Redis' );
+		$probe     = self::redisProbe( self::redisTarget() );
+		return match ( true ) {
+			'server' === $probe => 'server',
+			! $extension => 'none',
+			'unknown' === $probe => 'unknown',
+			default => 'extension',
+		};
+	}
+
+	/**
+	 * Dónde buscar el servidor: WP_REDIS_PATH (socket), o WP_REDIS_HOST y WP_REDIS_PORT (Redis Object
+	 * Cache), o 127.0.0.1:6379.
+	 */
+	public static function redisTarget(): string {
+		$path = defined( 'WP_REDIS_PATH' ) ? (string) constant( 'WP_REDIS_PATH' ) : '';
+		if ( '' !== $path ) {
+			return 'unix://' . $path;
+		}
+		$host = defined( 'WP_REDIS_HOST' ) ? (string) constant( 'WP_REDIS_HOST' ) : '127.0.0.1';
+		$port = defined( 'WP_REDIS_PORT' ) ? (int) constant( 'WP_REDIS_PORT' ) : 6379;
+		if ( str_starts_with( $host, 'unix://' ) || str_starts_with( $host, '/' ) ) {
+			return 'unix://' . preg_replace( '#^unix://#', '', $host );
+		}
+		return 'tcp://' . preg_replace( '#^(tcp|tls|rediss?)://#i', '', $host ) . ':' . ( $port > 0 ? $port : 6379 );
+	}
+
+	/**
+	 * ¿Responde un servidor Redis? Se conecta con 200 ms de espera y manda PING: «+PONG», o un error
+	 * como «-NOAUTH» (pide contraseña), es un servidor. Sin poder abrir conexiones: unknown.
+	 *
+	 * @param string                                      $target  tcp://host:puerto o unix:///ruta.
+	 * @param (\Closure(string, float): (string|null))|null $connect Para pruebas: respuesta al PING, o null si no conecta.
+	 */
+	public static function redisProbe( string $target, ?\Closure $connect = null ): string {
+		if ( null === $connect ) {
+			if ( ! function_exists( 'stream_socket_client' ) ) {
+				return 'unknown';
+			}
+			$connect = static function ( string $target, float $timeout ): ?string {
+				$errno  = 0;
+				$errstr = '';
+				$socket = @stream_socket_client( $target, $errno, $errstr, $timeout ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- sin servidor la conexión falla: es la respuesta esperada.
+				if ( ! is_resource( $socket ) ) {
+					return null;
+				}
+				stream_set_timeout( $socket, 0, (int) ( $timeout * 1000000 ) );
+				fwrite( $socket, "PING\r\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- socket, no archivo.
+				$reply = (string) fgets( $socket, 64 );
+				fclose( $socket ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- socket, no archivo.
+				return $reply;
+			};
+		}
+		$reply = $connect( $target, 0.2 );
+		if ( null === $reply ) {
+			return 'no_server';
+		}
+		return str_starts_with( $reply, '+' ) || str_starts_with( $reply, '-' ) ? 'server' : 'no_server';
+	}
+
+	/**
+	 * Sin WooCommerce y con caché de página, casi todo el tráfico anónimo no pasa por PHP: la caché de
+	 * objetos acelera sobre todo el admin.
+	 */
+	private static function lowObjectCacheBenefit(): bool {
+		if ( class_exists( 'WooCommerce' ) ) {
+			return false;
+		}
+		$cache = Runtime::$config?->get( 'cache', [] );
+		return is_array( $cache ) && 'none' !== ( $cache['adapter'] ?? 'none' );
+	}
+
+	/**
+	 * @param string $redis       server | extension | unknown | none (ver redis()).
+	 * @param bool   $lowBenefit  Sin WooCommerce y con caché de página.
 	 * @return list<Check>
 	 */
-	public static function server( bool $persistent, bool $redisAvailable, int $postmetaRows, bool $indexPlugin ): array {
+	public static function server( bool $persistent, string $redis, int $postmetaRows, bool $indexPlugin, bool $lowBenefit = false ): array {
 		$out = [];
 		if ( $persistent ) {
 			$out[] = self::check( 'object_cache', __( 'Caché de objetos persistente', 'imagina-turbo' ), true, '' );
 		} else {
+			$advice = match ( $redis ) {
+				'server' => __( 'Hay un servidor Redis respondiendo, pero WordPress no lo usa: actívalo (LiteSpeed Cache → Caché → Objeto, o el plugin Redis Object Cache). El admin, el carrito y los AJAX dejan de repetir consultas.', 'imagina-turbo' ),
+				'extension' => __( 'PHP tiene la extensión de Redis, pero no hay ningún servidor Redis respondiendo: activar un plugin no basta. Primero hay que instalar Redis en el servidor (o pedírselo al hosting) y después conectarlo desde WordPress (Redis Object Cache o LiteSpeed Cache → Caché → Objeto).', 'imagina-turbo' ),
+				'unknown' => __( 'PHP tiene la extensión de Redis, pero el hosting no deja comprobar si hay un servidor Redis. Pregúntale si Redis está instalado antes de activarlo en WordPress.', 'imagina-turbo' ),
+				default => __( 'Sin caché de objetos persistente cada petición sin caché repite las mismas consultas. Pide Redis en el servidor.', 'imagina-turbo' ),
+			};
+			if ( $lowBenefit ) {
+				$advice .= ' ' . __( 'En este sitio rinde poco: no hay WooCommerce y las páginas de los visitantes salen de la caché de página, así que sobre todo acelera el admin.', 'imagina-turbo' );
+			}
 			$out[] = [
 				'id'     => 'object_cache',
 				'label'  => __( 'Caché de objetos persistente', 'imagina-turbo' ),
-				'status' => $redisAvailable ? 'warn' : 'info',
-				'advice' => $redisAvailable
-					? __( 'PHP tiene Redis pero WordPress no lo usa: actívalo (LiteSpeed Cache → Caché → Objeto, o el plugin Redis Object Cache). El admin, el carrito y los AJAX dejan de repetir consultas.', 'imagina-turbo' )
-					: __( 'Sin caché de objetos persistente cada petición sin caché repite las mismas consultas. Pide Redis en el servidor.', 'imagina-turbo' ),
+				'status' => 'server' === $redis && ! $lowBenefit ? 'warn' : 'info',
+				'advice' => $advice,
 			];
 		}
 		if ( $indexPlugin ) {

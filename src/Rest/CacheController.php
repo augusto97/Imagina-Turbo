@@ -192,6 +192,8 @@ final class CacheController extends Controller {
 			'edge'           => [
 				'available'     => $this->container->get( EdgePurger::class )->available(),
 				'supports_tags' => $this->container->get( EdgePurger::class )->supportsTags(),
+				// Super Page Cache purga Cloudflare con su propia conexión: las purgas llegan al borde por él.
+				'via'           => 'super-page-cache' === $compiled['adapter'] ? 'super-page-cache' : '',
 			],
 			'tags'           => [
 				'prefix' => $this->container->get( TagBuilder::class )->prefix(),

@@ -203,7 +203,7 @@ final class HostingProfileTest extends TestCase {
 	public function test_cron_heartbeat_via_wp_cli(): void {
 		require_once dirname( __DIR__ ) . '/fixtures/wp-cli-stub.php';
 		\WP_CLI::$hooks = [];
-		$now             = time();
+		$now            = time();
 		$this->options[ HostingProfile::CRON_WATCH_OPTION ] = $now - 9000;
 
 		// Con DISABLE_WP_CRON y un cron del sistema por WP-CLI, wp-cron.php nunca se pide: antes, error rojo.
@@ -324,9 +324,8 @@ final class HostingProfileTest extends TestCase {
 				$extra
 			),
 		];
-		$this->options[ HostingProfile::LOOPBACK_OPTION ] = $old();
-		$this->assertTrue( HostingProfile::lastLoopback()['ok'] ?? false );
-		$this->assertNotContains( 'loopback', array_column( HostingProfile::alerts( false, [] ), 'code' ) );
+		// Los informes de versiones anteriores (sin seguir redirecciones ni conocer Cloudflare Access) no
+		// avisan: quedan como desactualizados y la prueba se repite sola en un minuto.
 		$this->options[ HostingProfile::LOOPBACK_OPTION ] = $old(
 			[
 				[
@@ -337,8 +336,12 @@ final class HostingProfileTest extends TestCase {
 				],
 			]
 		);
-		$this->assertFalse( HostingProfile::lastLoopback()['ok'] ?? true );
-		$this->assertContains( 'loopback', array_column( HostingProfile::alerts( false, [] ), 'code' ) );
+		$this->scheduled                                  = [];
+		$this->assertTrue( HostingProfile::lastLoopback()['outdated'] ?? false );
+		$this->assertNotContains( 'loopback', array_column( HostingProfile::alerts( false, [] ), 'code' ) );
+		$this->assertContains( 60, $this->scheduled );
+		$this->options[ HostingProfile::LOOPBACK_OPTION ] = [ 'version' => 2 ] + $old();
+		$this->assertTrue( HostingProfile::lastLoopback()['outdated'] ?? false, 'la 0.26.0 tampoco' );
 
 		// Otra cosa contesta por WordPress: sí avisa.
 		$ajax   = [
@@ -349,6 +352,122 @@ final class HostingProfileTest extends TestCase {
 		$this->assertFalse( $report['ok'] );
 		$this->assertSame( 'unexpected', $report['checks'][2]['status'] );
 		$this->assertContains( 'loopback', array_column( HostingProfile::alerts( false, [] ), 'code' ) );
+	}
+
+	public function test_loopback_redirects_access_and_system_cron(): void {
+		$c = static fn( string $id, int $code, string $location, string $requested ): array => HostingProfile::classify( $id, $code, [ 'location' => $location ], '', '', '', $requested );
+
+		// Cloudflare Access: al login del equipo (o a /cdn-cgi/access/ del propio dominio).
+		$access = $c( 'ajax', 302, 'https://imaginaweb.cloudflareaccess.com/cdn-cgi/access/login/imaginalaweb.com?kid=x', 'https://imaginalaweb.com/wp-admin/admin-ajax.php' );
+		$this->assertSame( 'access', $access['status'] );
+		$this->assertStringContainsString( 'Cloudflare Access', $access['message'] );
+		$this->assertSame( 'access', $c( 'ajax', 302, '/cdn-cgi/access/login/imaginalaweb.com', 'https://imaginalaweb.com/wp-admin/admin-ajax.php' )['status'] );
+		$this->assertStringContainsString( 'imaginalaweb.com/wp-admin/admin-ajax.php', HostingProfile::advice( 'access', '', 'imaginalaweb.com' ) );
+		$this->assertStringContainsString( 'Bypass', HostingProfile::advice( 'access', '', 'imaginalaweb.com' ) );
+
+		// Otro dominio (www) frente a otra página del mismo.
+		$host = $c( 'home', 301, 'https://www.imaginalaweb.com/', 'https://imaginalaweb.com/' );
+		$this->assertSame( 'redirect_host', $host['status'] );
+		$this->assertStringContainsString( 'de imaginalaweb.com a www.imaginalaweb.com', $host['message'] );
+		$this->assertSame( 'redirect', $c( 'home', 302, '/mantenimiento/', 'https://imaginalaweb.com/' )['status'] );
+		$this->assertStringContainsString( 'https://imaginalaweb.com/mantenimiento/', $c( 'home', 302, '/mantenimiento/', 'https://imaginalaweb.com/' )['message'], 'la dirección relativa se muestra entera' );
+
+		// Tiempo agotado: su propia causa y su propio consejo.
+		$this->assertSame( 'timeout', HostingProfile::classify( 'home', 0, [], '', 'cURL error 28: Operation timed out after 10001 milliseconds' )['status'] );
+		$this->assertSame( 'connection', HostingProfile::classify( 'home', 0, [], '', 'cURL error 7: Failed to connect' )['status'] );
+		foreach ( [ 'timeout', 'access', 'redirect_host', 'error' ] as $status ) {
+			$this->assertNotSame( '', HostingProfile::advice( $status, '203.0.113.5', 'imaginalaweb.com' ), $status );
+		}
+		$this->assertStringNotContainsString( 'Ajustes → Generales', HostingProfile::advice( 'redirect', '' ), 'una redirección a otra página no es la dirección del sitio' );
+
+		// Redirecciones que se siguen: misma ruta y mismo dominio.
+		$this->assertTrue( HostingProfile::sameTarget( 'http://imaginalaweb.com/wp-json/', 'https://imaginalaweb.com/wp-json/' ) );
+		$this->assertTrue( HostingProfile::sameTarget( 'https://imaginalaweb.com/?itb_loopback=1', 'https://IMAGINALAWEB.com/' ), 'la consulta y las mayúsculas del dominio no cuentan' );
+		$this->assertFalse( HostingProfile::sameTarget( 'https://imaginalaweb.com/', 'https://www.imaginalaweb.com/' ) );
+		$this->assertFalse( HostingProfile::sameTarget( 'https://imaginalaweb.com/', 'https://imaginalaweb.com/mantenimiento/' ) );
+		$this->assertFalse( HostingProfile::sameTarget( 'https://imaginalaweb.com/', 'https://imaginalaweb.com/' ), 'a sí misma: no se sigue' );
+		$this->assertSame( 'https://t.com/a/', HostingProfile::absoluteLocation( '/a/', 'https://t.com/x' ) );
+		$this->assertSame( 'https://otro.com/a', HostingProfile::absoluteLocation( '//otro.com/a', 'https://t.com/x' ) );
+
+		// La prueba completa en el sitio de Plesk: la dirección es http y el servidor manda a https (se
+		// sigue), admin-ajax está detrás de Cloudflare Access y el HTML público no lo usa.
+		Functions\when( 'wp_salt' )->justReturn( 'sal' );
+		Functions\when( 'home_url' )->alias( static fn( string $path = '' ): string => 'http://imaginalaweb.com' . $path );
+		Functions\when( 'site_url' )->alias( static fn( string $path = '' ): string => 'http://imaginalaweb.com/' . ltrim( $path, '/' ) );
+		Functions\when( 'admin_url' )->alias( static fn( string $path = '' ): string => 'https://imaginalaweb.com/wp-admin/' . $path );
+		Functions\when( 'rest_url' )->justReturn( 'http://imaginalaweb.com/wp-json/' );
+		Functions\when( 'wp_rand' )->justReturn( 1234 );
+		Functions\when( 'sanitize_text_field' )->returnArg();
+		Functions\when( 'wp_remote_retrieve_body' )->alias( static fn( array $r ): string => (string) ( $r['body'] ?? '' ) );
+		Functions\when( 'wp_remote_retrieve_header' )->alias( static fn( array $r, string $name ): string => (string) ( $r['headers'][ $name ] ?? '' ) );
+		$homeBody = '<html><script src="/wp-includes/js/jquery.js"></script></html>';
+		$requests = [];
+		Functions\when( 'wp_remote_request' )->alias(
+			static function ( string $url ) use ( &$requests, &$homeBody ): array {
+				$requests[] = $url;
+				if ( str_starts_with( $url, 'http://' ) ) {
+					return [
+						'response' => [ 'code' => 301 ],
+						'headers'  => [ 'location' => 'https://' . substr( $url, 7 ) ],
+					];
+				}
+				if ( str_contains( $url, 'admin-ajax.php' ) ) {
+					return [
+						'response' => [ 'code' => 302 ],
+						'headers'  => [ 'location' => 'https://imaginaweb.cloudflareaccess.com/cdn-cgi/access/login/imaginalaweb.com?kid=1&redirect_url=%2Fwp-admin%2Fadmin-ajax.php' ],
+					];
+				}
+				if ( str_contains( $url, 'wp-cron.php' ) ) {
+					return [
+						'response' => [ 'code' => 302 ],
+						'headers'  => [ 'location' => 'https://imaginaweb.cloudflareaccess.com/cdn-cgi/access/login/x' ],
+					];
+				}
+				return [
+					'response' => [ 'code' => 200 ],
+					'body'     => str_contains( $url, 'wp-json' ) ? '{"name":"t"}' : $homeBody,
+				];
+			}
+		);
+		$report = HostingProfile::loopback();
+		$this->assertSame( 3, $report['version'] );
+		$this->assertSame( [ 'ok', 'ok', 'access', 'access' ], array_column( $report['checks'], 'status' ) );
+		$this->assertSame( [ 301, 301, 0, 301 ], array_column( $report['checks'], 'followed' ) );
+		$this->assertSame( 'https://imaginalaweb.com/', $report['checks'][0]['url'], 'se muestra la dirección que respondió' );
+		$this->assertSame( 'https://imaginalaweb.com/wp-admin/admin-ajax.php', $report['checks'][2]['url'], 'la URL pedida, sin la consulta' );
+		$this->assertStringStartsWith( 'https://imaginaweb.cloudflareaccess.com/cdn-cgi/access/login/imaginalaweb.com', $report['checks'][2]['location'] );
+		$this->assertStringNotContainsString( '?', $report['checks'][2]['location'] );
+		$this->assertSame( 'internal', $report['checks'][2]['impact'], 'el HTML público no usa admin-ajax' );
+		$this->assertFalse( $report['ok'], 'wp-cron detrás de Access sí cuenta mientras el cron dependa de él' );
+		$this->assertContains( 'http://imaginalaweb.com/wp-json/', $requests );
+		$this->assertContains( 'https://imaginalaweb.com/wp-json/', $requests );
+
+		// Sin DISABLE_WP_CRON el cron depende de wp-cron.php: avisa.
+		$alert = HostingProfile::loopbackAlert( HostingProfile::lastLoopback() ?? [] );
+		$this->assertSame( 'warning', $alert['level'] ?? '' );
+		$this->assertStringContainsString( 'ajax, cron', $alert['message'] ?? '' );
+
+		// Con la tarea del sistema corriendo hace 5 minutos: wp-cron.php no se usa y solo queda admin-ajax,
+		// que no afecta a los visitantes: información, no aviso.
+		$now      = time();
+		$withCron = HostingProfile::withCronImpact( HostingProfile::lastLoopback() ?? [], true, $now - 300, $now );
+		$this->assertSame( 'none', $withCron['checks'][3]['impact'] );
+		$this->assertStringContainsString( 'hace 5 min', $withCron['checks'][3]['message'] );
+		$this->assertTrue( $withCron['ok'] );
+		$alert = HostingProfile::loopbackAlert( $withCron );
+		$this->assertSame( 'info', $alert['level'] ?? '' );
+		$this->assertStringContainsString( 'A los visitantes no les afecta', $alert['message'] ?? '' );
+		$this->assertStringNotContainsString( 'cron', $alert['message'] ?? '' );
+		$this->assertSame( 'warning', HostingProfile::loopbackAlert( HostingProfile::withCronImpact( HostingProfile::lastLoopback() ?? [], true, $now - 7200, $now ) )['level'] ?? '', 'la tarea del sistema lleva dos horas sin correr' );
+		$this->assertSame( 'warning', HostingProfile::loopbackAlert( HostingProfile::withCronImpact( HostingProfile::lastLoopback() ?? [], false, $now - 300, $now ) )['level'] ?? '', 'sin DISABLE_WP_CRON' );
+
+		// Si el HTML público usa admin-ajax, Access sí afecta a los visitantes.
+		$homeBody = '<html><script>var ajaxurl="https://imaginalaweb.com/wp-admin/admin-ajax.php";</script></html>';
+		$report   = HostingProfile::loopback();
+		$this->assertSame( 'visitors', $report['checks'][2]['impact'] );
+		$this->assertSame( 'warning', HostingProfile::loopbackAlert( HostingProfile::withCronImpact( $report, true, $now - 300, $now ) )['level'] ?? '' );
+
+		$this->assertNull( HostingProfile::loopbackAlert( [ 'outdated' => true ] + $report ) );
 	}
 
 	/**

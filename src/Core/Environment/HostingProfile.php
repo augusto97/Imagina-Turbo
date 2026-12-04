@@ -28,6 +28,8 @@ namespace ImaginaTurbo\Core\Environment;
 
 use ImaginaTurbo\Core\Runtime;
 use ImaginaTurbo\Modules\CacheCoordinator\Warmer;
+use ImaginaTurbo\Support\CloudflareAccess;
+use ImaginaTurbo\Support\Jobs;
 
 /**
  * Detección, cron y prueba de loopback.
@@ -52,7 +54,7 @@ final class HostingProfile {
 	public const LOOPBACK_OPTION = 'itb_loopback_check';
 
 	/** Versión del informe de la prueba: 2 = admin-ajax con la acción y su marca. */
-	public const LOOPBACK_VERSION = 2;
+	public const LOOPBACK_VERSION = 3;
 
 	/** Acción de admin-ajax de la prueba de loopback: responde con una marca conocida. */
 	public const LOOPBACK_ACTION = 'itb_loopback_test';
@@ -277,16 +279,30 @@ final class HostingProfile {
 	 * la acción): WordPress respondió igual. Requests descarta un cuerpo «0» (`! empty( $body )`), así que
 	 * llega vacío.
 	 *
-	 * @param array<string, string> $headers Cabeceras en minúsculas.
-	 * @param string                $token   Marca que debe traer la respuesta de admin-ajax ('' = no se comprueba).
+	 * Redirecciones (0.27.0): a Cloudflare Access (status access), a otro dominio o con/sin www
+	 * (redirect_host) o a otra página del mismo dominio (redirect). Las que van a la misma ruta del mismo
+	 * dominio (http → https) las sigue loopback() antes de llegar aquí.
+	 *
+	 * @param array<string, string> $headers   Cabeceras en minúsculas.
+	 * @param string                $token     Marca que debe traer la respuesta de admin-ajax ('' = no se comprueba).
+	 * @param string                $requested URL pedida (para comparar con a dónde redirige).
 	 * @return array{status: string, message: string}
 	 */
-	public static function classify( string $id, int $code, array $headers, string $body, string $error, string $token = '' ): array {
+	public static function classify( string $id, int $code, array $headers, string $body, string $error, string $token = '', string $requested = '' ): array {
+		$location   = self::absoluteLocation( $headers['location'] ?? '', $requested );
+		$redirect   = $code >= 300 && $code < 400;
+		$otherHost  = $redirect && '' !== $requested && '' !== $location && strtolower( (string) parse_url( $location, PHP_URL_HOST ) ) !== strtolower( (string) parse_url( $requested, PHP_URL_HOST ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- función pura.
 		$cloudflare = isset( $headers['cf-ray'] ) || str_contains( strtolower( $headers['server'] ?? '' ), 'cloudflare' );
 		// admin-ajax sin manejador responde 400 con «0»; la REST puede negarse a anónimos con su propio JSON: WordPress respondió.
 		$wordpress = ( 'ajax' === $id && 400 === $code && in_array( trim( $body ), [ '', '0' ], true ) ) || ( 'rest' === $id && in_array( $code, [ 401, 403 ], true ) && str_contains( $body, '"code"' ) );
 		$foreign   = 'ajax' === $id && '' !== $token && $code >= 200 && $code < 300 && ! str_contains( $body, $token );
+		$timeout   = 0 === $code && 1 === preg_match( '/timed out|time-?out|cURL error 28/i', $error );
 		return match ( true ) {
+			$timeout => [
+				'status'  => 'timeout',
+				/* translators: %s: error de la conexión. */
+				'message' => sprintf( __( 'El servidor no recibe respuesta de su propio dominio en 10 segundos (%s).', 'imagina-turbo' ), $error ),
+			],
 			0 === $code => [
 				'status'  => 'connection',
 				/* translators: %s: error de la conexión. */
@@ -300,10 +316,19 @@ final class HostingProfile {
 				'status'  => 'ok',
 				'message' => __( 'Responde.', 'imagina-turbo' ),
 			],
-			$code >= 300 && $code < 400 => [
+			$redirect && CloudflareAccess::isAccessUrl( $location ) => [
+				'status'  => 'access',
+				'message' => __( 'Cloudflare Access protege esta dirección y manda al login a quien no ha iniciado sesión en Access, también al propio servidor.', 'imagina-turbo' ),
+			],
+			$otherHost => [
+				'status'  => 'redirect_host',
+				/* translators: 1: dominio pedido, 2: dominio al que redirige. */
+				'message' => sprintf( __( 'Redirige a otro dominio: de %1$s a %2$s.', 'imagina-turbo' ), (string) parse_url( $requested, PHP_URL_HOST ), (string) parse_url( $location, PHP_URL_HOST ) ), // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- función pura.
+			],
+			$redirect => [
 				'status'  => 'redirect',
 				/* translators: %s: destino de la redirección. */
-				'message' => sprintf( __( 'Redirige a %s.', 'imagina-turbo' ), '' !== ( $headers['location'] ?? '' ) ? $headers['location'] : '—' ),
+				'message' => sprintf( __( 'Redirige a otra página: %s.', 'imagina-turbo' ), '' !== $location ? $location : '—' ),
 			],
 			401 === $code => [
 				'status'  => 'auth',
@@ -355,8 +380,9 @@ final class HostingProfile {
 	/**
 	 * Qué pedir o hacer según el fallo.
 	 */
-	public static function advice( string $status, string $serverIp ): string {
-		$ip = '' !== $serverIp ? $serverIp : __( 'la del servidor', 'imagina-turbo' );
+	public static function advice( string $status, string $serverIp, string $host = '' ): string {
+		$ip   = '' !== $serverIp ? $serverIp : __( 'la del servidor', 'imagina-turbo' );
+		$host = '' !== $host ? $host : __( 'tu-dominio', 'imagina-turbo' );
 		return match ( $status ) {
 			/* translators: %s: IP. */
 			'connection' => sprintf( __( 'Pide al hosting que el servidor pueda conectarse a su propio dominio (loopback; IP %s). Mientras tanto, usa la tarea del sistema con PHP para WP-Cron.', 'imagina-turbo' ), $ip ),
@@ -364,9 +390,15 @@ final class HostingProfile {
 			'forbidden'  => sprintf( __( 'Pide al hosting que excluya la IP del servidor (%s) de ModSecurity o de su firewall para este dominio. Si el sitio está en Cloudflare, revisa también el registro de eventos de seguridad de la zona.', 'imagina-turbo' ), $ip ),
 			/* translators: %s: IP. */
 			'cloudflare' => sprintf( __( 'En Cloudflare, revisa Bot Fight Mode y las reglas de la zona para que dejen pasar al servidor (IP %s). Las excepciones del Firewall de Imagina Turbo solo cubren sus propias reglas.', 'imagina-turbo' ), $ip ),
+			/* translators: %s: IP. */
+			'timeout'    => sprintf( __( 'La conexión se queda colgada: casi siempre es un firewall del servidor o del hosting que descarta (en vez de rechazar) las peticiones del servidor a su propio dominio, o PHP sin procesos libres. Pide al hosting que permita las conexiones de la IP %s a su propio dominio (puertos 80 y 443) y revisa si PHP-FPM está saturado.', 'imagina-turbo' ), $ip ),
+			'error'      => __( 'El servidor respondió con un error. Revisa el registro de errores de PHP o del servidor a la hora de la prueba (en Plesk: Sitios web y dominios → Registros).', 'imagina-turbo' ),
 			'auth'       => __( 'Quita la protección con contraseña del directorio o pide al hosting que la excluya para el propio servidor.', 'imagina-turbo' ),
 			'limit', 'busy' => __( 'El plan está al límite de recursos. Las tareas de Imagina Turbo se pausan solas cuando pasa; si se repite, el plan se queda corto para el tráfico del sitio.', 'imagina-turbo' ),
-			'redirect'   => __( 'Revisa que la dirección del sitio (Ajustes → Generales) coincida con la que usa el dominio (http/https, con o sin www).', 'imagina-turbo' ),
+			/* translators: %s: dominio. */
+			'access'     => sprintf( __( 'Si quieres que el propio servidor (y los visitantes) puedan usarlo: en Cloudflare Zero Trust → Access → Aplicaciones, crea una aplicación para %1$s/wp-admin/admin-ajax.php (y, si hace falta, %1$s/wp-admin/admin-post.php) con una política «Bypass» para «Everyone». El resto de /wp-admin sigue protegido.', 'imagina-turbo' ), $host ),
+			'redirect_host' => __( 'La dirección del sitio (Ajustes → Generales) no coincide con el dominio que responde (con o sin www, u otro dominio): corrige la dirección o la redirección del servidor para que coincidan.', 'imagina-turbo' ),
+			'redirect'   => __( 'Redirige a otra página del mismo sitio: suele ser un modo mantenimiento, un plugin de seguridad o una regla del servidor. Revisa quién hace esa redirección.', 'imagina-turbo' ),
 			'unexpected' => __( 'Abre /wp-admin/admin-ajax.php?action=itb_loopback_test en una ventana privada: debe mostrar {"success":true,…}. Si aparece otra cosa, un plugin de seguridad o de mantenimiento, el hosting o una caché lo intercepta.', 'imagina-turbo' ),
 			default      => '',
 		};
@@ -394,59 +426,53 @@ final class HostingProfile {
 	 * @return array{version: int, at: int, ok: bool, server_ip: string, checks: list<Check>}
 	 */
 	public static function loopback(): array {
-		$checks = [
+		$checks   = [
 			'home' => [ 'GET', home_url( '/?itb_loopback=' . wp_rand( 1000, 999999 ) ), [] ],
 			'rest' => [ 'GET', rest_url(), [] ],
 			'ajax' => [ 'POST', admin_url( 'admin-ajax.php' ), [ 'action' => self::LOOPBACK_ACTION ] ],
 			'cron' => [ 'GET', site_url( 'wp-cron.php?doing_wp_cron=' . sprintf( '%.22F', microtime( true ) ) ), [] ],
 		];
-		$out    = [];
+		$out      = [];
+		$homeAjax = null;
 		foreach ( $checks as $id => [ $method, $url, $body ] ) {
 			$start    = microtime( true );
-			$response = wp_remote_request(
-				$url,
-				[
-					'method'      => $method,
-					'timeout'     => 10,
-					'redirection' => 0,
-					'user-agent'  => Warmer::USER_AGENT,
-					'body'        => $body,
-					'cookies'     => [],
-					'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
-				]
-			);
-			$headers  = [];
-			$code     = 0;
-			$text     = '';
-			$error    = '';
-			if ( is_wp_error( $response ) ) {
-				$error = $response->get_error_message();
-			} else {
-				$code = (int) wp_remote_retrieve_response_code( $response );
-				$text = substr( (string) wp_remote_retrieve_body( $response ), 0, 2000 );
-				foreach ( [ 'server', 'cf-ray', 'cf-mitigated', 'location' ] as $name ) {
-					$value = wp_remote_retrieve_header( $response, $name );
-					$value = is_array( $value ) ? implode( ', ', $value ) : (string) $value;
-					if ( '' !== $value ) {
-						$headers[ $name ] = substr( sanitize_text_field( $value ), 0, 200 );
-					}
-				}
+			$response = self::request( $method, $url, $body );
+			$followed = 0;
+			// Una redirección a la misma ruta del mismo dominio (http → https) se sigue una vez y se juzga
+			// por la respuesta final.
+			$location = self::absoluteLocation( $response['headers']['location'] ?? '', $url );
+			if ( $response['code'] >= 300 && $response['code'] < 400 && self::sameTarget( $url, $location ) ) {
+				$followed = $response['code'];
+				$response = self::request( $method, $location, $body );
+				$url      = $location;
 			}
-			$result = self::classify( $id, $code, $headers, $text, substr( sanitize_text_field( $error ), 0, 200 ), 'ajax' === $id ? self::loopbackToken() : '' );
+			if ( 'home' === $id && 200 === $response['code'] ) {
+				// ¿El HTML público usa admin-ajax o admin-post? Si no, que Access los proteja no afecta a los visitantes.
+				$homeAjax = str_contains( $response['body'], 'admin-ajax.php' ) || str_contains( $response['body'], 'admin-post.php' );
+			}
+			$result = self::classify( $id, $response['code'], $response['headers'], substr( $response['body'], 0, 2000 ), $response['error'], 'ajax' === $id ? self::loopbackToken() : '', $url );
 			$out[]  = [
-				'id'      => $id,
-				'url'     => strtok( $url, '?' ) ?: $url,
-				'status'  => $result['status'],
-				'code'    => $code,
-				'ms'      => (int) round( ( microtime( true ) - $start ) * 1000 ),
-				'message' => $result['message'],
+				'id'       => $id,
+				'url'      => strtok( $url, '?' ) ?: $url,
+				'status'   => $result['status'],
+				'code'     => $response['code'],
+				'ms'       => (int) round( ( microtime( true ) - $start ) * 1000 ),
+				'message'  => $result['message'],
+				'location' => substr( (string) strtok( self::absoluteLocation( $response['headers']['location'] ?? '', $url ), '?' ), 0, 200 ),
+				'followed' => $followed,
+				'impact'   => '',
 			];
+		}
+		foreach ( $out as $i => $check ) {
+			if ( 'ajax' === $check['id'] && 'access' === $check['status'] && null !== $homeAjax ) {
+				$out[ $i ]['impact'] = $homeAjax ? 'visitors' : 'internal';
+			}
 		}
 		$serverIp = isset( $_SERVER['SERVER_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['SERVER_ADDR'] ) ) : '';
 		$report   = [
 			'version'   => self::LOOPBACK_VERSION,
 			'at'        => time(),
-			'ok'        => [] === array_filter( $out, static fn( array $c ): bool => 'ok' !== $c['status'] ),
+			'ok'        => [] === array_filter( $out, static fn( array $c ): bool => 'ok' !== $c['status'] && 'internal' !== $c['impact'] ),
 			'server_ip' => false !== filter_var( $serverIp, FILTER_VALIDATE_IP ) ? $serverIp : '',
 			'checks'    => $out,
 		];
@@ -464,19 +490,120 @@ final class HostingProfile {
 		if ( ! is_array( $value ) ) {
 			return null;
 		}
-		// Informes sin versión (0.25.0): la acción de admin-ajax no tenía manejador, respondía 400 «0» (vacío
-		// tras Requests) y se tomaba por error. Se corrige al leer para no esperar a la prueba diaria; los
-		// demás fallos se conservan.
-		if ( ! isset( $value['version'] ) && is_array( $value['checks'] ?? null ) ) {
-			foreach ( $value['checks'] as $i => $check ) {
-				if ( is_array( $check ) && 'ajax' === ( $check['id'] ?? '' ) && 400 === ( $check['code'] ?? 0 ) ) {
-					$value['checks'][ $i ]['status']  = 'ok';
-					$value['checks'][ $i ]['message'] = __( 'Responde.', 'imagina-turbo' );
-				}
+		// Informes de versiones anteriores (0.25.x y 0.26.0): admin-ajax sin manejador, redirecciones sin
+		// seguir, sin Cloudflare Access. No avisan; la prueba se repite sola enseguida.
+		if ( (int) ( $value['version'] ?? 0 ) < self::LOOPBACK_VERSION ) {
+			$value['outdated'] = true;
+			if ( function_exists( 'as_schedule_single_action' ) || function_exists( 'wp_schedule_single_event' ) ) {
+				Warmer::schedule( Jobs::LOOPBACK_CHECK, 60 );
 			}
-			$value['ok'] = [] === array_filter( $value['checks'], static fn( $c ): bool => ! is_array( $c ) || 'ok' !== ( $c['status'] ?? 'ok' ) );
+			return $value;
 		}
-		return $value;
+		return self::withCronImpact( $value, defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON, (int) get_option( self::CRON_OPTION, 0 ), time() );
+	}
+
+	/**
+	 * Con DISABLE_WP_CRON y la tarea del sistema al día, que wp-cron.php no responda por loopback no
+	 * importa: el cron no depende de eso (función pura).
+	 *
+	 * @param array<string, mixed> $report Informe.
+	 * @return array<string, mixed>
+	 */
+	public static function withCronImpact( array $report, bool $cronDisabled, int $lastCron, int $now ): array {
+		if ( ! $cronDisabled || $lastCron <= 0 || $now - $lastCron > self::CRON_STALE || ! is_array( $report['checks'] ?? null ) ) {
+			return $report;
+		}
+		$failing = false;
+		foreach ( $report['checks'] as $i => $check ) {
+			if ( ! is_array( $check ) ) {
+				continue;
+			}
+			if ( 'cron' === ( $check['id'] ?? '' ) && 'ok' !== ( $check['status'] ?? 'ok' ) ) {
+				$report['checks'][ $i ]['impact']  = 'none';
+				$report['checks'][ $i ]['message'] = (string) ( $check['message'] ?? '' ) . ' ' . sprintf(
+					/* translators: %d: minutos. */
+					__( 'No importa: el cron lo ejecuta la tarea del sistema (corrió hace %d min).', 'imagina-turbo' ),
+					max( 0, intdiv( $now - $lastCron, 60 ) )
+				);
+			}
+			$check = $report['checks'][ $i ];
+			if ( 'ok' !== ( $check['status'] ?? 'ok' ) && ! in_array( $check['impact'] ?? '', [ 'none', 'internal' ], true ) ) {
+				$failing = true;
+			}
+		}
+		$report['ok'] = ! $failing;
+		return $report;
+	}
+
+	/**
+	 * Petición del sitio a sí mismo como visitante.
+	 *
+	 * @param array<string, string> $body Cuerpo (POST).
+	 * @return array{code: int, headers: array<string, string>, body: string, error: string}
+	 */
+	private static function request( string $method, string $url, array $body ): array {
+		$response = wp_remote_request(
+			$url,
+			[
+				'method'      => $method,
+				'timeout'     => 10,
+				'redirection' => 0,
+				'user-agent'  => Warmer::USER_AGENT,
+				'body'        => $body,
+				'cookies'     => [],
+				'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+			]
+		);
+		if ( is_wp_error( $response ) ) {
+			return [
+				'code'    => 0,
+				'headers' => [],
+				'body'    => '',
+				'error'   => substr( sanitize_text_field( $response->get_error_message() ), 0, 200 ),
+			];
+		}
+		$headers = [];
+		foreach ( [ 'server', 'cf-ray', 'cf-mitigated', 'location' ] as $name ) {
+			$value = wp_remote_retrieve_header( $response, $name );
+			$value = is_array( $value ) ? implode( ', ', $value ) : (string) $value;
+			if ( '' !== $value ) {
+				$headers[ $name ] = substr( sanitize_text_field( $value ), 0, 500 );
+			}
+		}
+		return [
+			'code'    => (int) wp_remote_retrieve_response_code( $response ),
+			'headers' => $headers,
+			'body'    => (string) wp_remote_retrieve_body( $response ),
+			'error'   => '',
+		];
+	}
+
+	/**
+	 * Location absoluta (una relativa se resuelve con la URL pedida).
+	 */
+	public static function absoluteLocation( string $location, string $requested ): string {
+		$location = trim( $location );
+		if ( '' === $location || 1 === preg_match( '#^https?://#i', $location ) ) {
+			return $location;
+		}
+		$scheme = (string) parse_url( $requested, PHP_URL_SCHEME ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- función pura.
+		$host   = (string) parse_url( $requested, PHP_URL_HOST ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- función pura.
+		if ( '' === $scheme || '' === $host ) {
+			return $location;
+		}
+		return str_starts_with( $location, '//' ) ? $scheme . ':' . $location : $scheme . '://' . $host . '/' . ltrim( $location, '/' );
+	}
+
+	/**
+	 * La redirección lleva a la misma ruta del mismo dominio (solo cambia el esquema o la consulta).
+	 */
+	public static function sameTarget( string $requested, string $location ): bool {
+		if ( '' === $location || $requested === $location ) {
+			return false;
+		}
+		$host = static fn( string $u ): string => strtolower( (string) parse_url( $u, PHP_URL_HOST ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- función pura.
+		$path = static fn( string $u ): string => (string) parse_url( $u, PHP_URL_PATH ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- función pura.
+		return '' !== $host( $requested ) && $host( $requested ) === $host( $location ) && $path( $requested ) === $path( $location );
 	}
 
 	/**
@@ -497,19 +624,9 @@ final class HostingProfile {
 		$alerts = self::cronAlerts( $edgeHtml, defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON, (int) get_option( self::CRON_OPTION, 0 ), $watch, time(), $panel );
 
 		$loopback = self::lastLoopback();
-		if ( null !== $loopback && false === ( $loopback['ok'] ?? true ) && (int) ( $loopback['at'] ?? 0 ) > time() - 7 * DAY_IN_SECONDS ) {
-			$failed = [];
-			foreach ( is_array( $loopback['checks'] ?? null ) ? $loopback['checks'] : [] as $check ) {
-				if ( is_array( $check ) && 'ok' !== ( $check['status'] ?? 'ok' ) ) {
-					$failed[] = (string) ( $check['id'] ?? '' );
-				}
-			}
-			$alerts[] = [
-				'level'   => 'warning',
-				'code'    => 'loopback',
-				/* translators: %s: pruebas fallidas. */
-				'message' => sprintf( __( 'El sitio no puede llamarse a sí mismo (%s): algunas funciones quedan limitadas. Detalle y qué pedir al hosting en Diagnóstico → Hosting.', 'imagina-turbo' ), implode( ', ', $failed ) ),
-			];
+		$alert    = null !== $loopback && (int) ( $loopback['at'] ?? 0 ) > time() - 7 * DAY_IN_SECONDS ? self::loopbackAlert( $loopback ) : null;
+		if ( null !== $alert ) {
+			$alerts[] = $alert;
 		}
 
 		$limitedAt = (int) ( $warmer['limited_at'] ?? 0 );
@@ -522,6 +639,43 @@ final class HostingProfile {
 			];
 		}
 		return $alerts;
+	}
+
+	/**
+	 * Alerta del último informe (función pura): solo por lo que importa. Lo que no se usa (WP-Cron con
+	 * la tarea del sistema) no avisa; lo que no afecta a los visitantes (admin-ajax detrás de Cloudflare
+	 * Access sin que el HTML público lo use) avisa como información.
+	 *
+	 * @param array<string, mixed> $report Informe.
+	 * @return array{level: string, code: string, message: string}|null
+	 */
+	public static function loopbackAlert( array $report ): ?array {
+		if ( true === ( $report['outdated'] ?? false ) ) {
+			return null;
+		}
+		$failed   = [];
+		$internal = true;
+		foreach ( is_array( $report['checks'] ?? null ) ? $report['checks'] : [] as $check ) {
+			if ( ! is_array( $check ) || 'ok' === ( $check['status'] ?? 'ok' ) || 'none' === ( $check['impact'] ?? '' ) ) {
+				continue;
+			}
+			$failed[] = (string) ( $check['id'] ?? '' );
+			$internal = $internal && 'internal' === ( $check['impact'] ?? '' );
+		}
+		if ( [] === $failed ) {
+			return null;
+		}
+		return $internal ? [
+			'level'   => 'info',
+			'code'    => 'loopback',
+			/* translators: %s: pruebas. */
+			'message' => sprintf( __( 'Cloudflare Access protege %s para quien no ha iniciado sesión, también para el propio servidor. A los visitantes no les afecta (el HTML público no lo usa); solo los experimentos de carga condicional en admin-ajax quedan sin probar. Detalle en Diagnóstico → Hosting.', 'imagina-turbo' ), implode( ', ', $failed ) ),
+		] : [
+			'level'   => 'warning',
+			'code'    => 'loopback',
+			/* translators: %s: pruebas fallidas. */
+			'message' => sprintf( __( 'El sitio no puede llamarse a sí mismo (%s): algunas funciones quedan limitadas. Detalle y qué hacer en Diagnóstico → Hosting.', 'imagina-turbo' ), implode( ', ', $failed ) ),
+		];
 	}
 
 	/**

@@ -255,7 +255,7 @@ final class Diagnostics {
 			}
 		}
 		if ( null === ( $env['cache_plugin'] ?? null ) ) {
-			$add( 'info', 'no_cache_plugin', __( 'No se detectó LiteSpeed Cache ni WP Rocket. Imagina Turbo funcionará solo con el edge de Cloudflare.', 'imagina-turbo' ) );
+			$add( 'info', 'no_cache_plugin', __( 'No se detectó un plugin de caché de página (LiteSpeed Cache, WP Rocket o Super Page Cache). Imagina Turbo funcionará solo con el edge de Cloudflare.', 'imagina-turbo' ) );
 		}
 		if ( true !== ( $env['opcache'] ?? false ) ) {
 			$add( 'warning', 'opcache', __( 'OPcache no está activo: la configuración compilada se leerá desde disco en cada request.', 'imagina-turbo' ) );

@@ -614,8 +614,8 @@ final class ProfilerTest extends TestCase {
 		$this->assertSame( 'info', $both['wd_lcp'], 'dos precargas de la imagen principal' );
 		$this->assertSame( 'ok', $both['wd_font_display'] );
 
-		$this->assertSame( [ 'object_cache' => 'warn', 'indexes' => 'warn' ], $status( \ImaginaTurbo\Core\PlatformAudit::server( false, true, 250000, false ) ) );
-		$this->assertSame( [ 'object_cache' => 'ok' ], $status( \ImaginaTurbo\Core\PlatformAudit::server( true, true, 43000, false ) ), 'el sitio real: Redis activo, postmeta chico' );
+		$this->assertSame( [ 'object_cache' => 'warn', 'indexes' => 'warn' ], $status( \ImaginaTurbo\Core\PlatformAudit::server( false, 'server', 250000, false ) ) );
+		$this->assertSame( [ 'object_cache' => 'ok' ], $status( \ImaginaTurbo\Core\PlatformAudit::server( true, 'none', 43000, false ) ), 'el sitio real: Redis activo, postmeta chico' );
 	}
 
 	public function test_query_report_masks_values_and_groups_repeats(): void {

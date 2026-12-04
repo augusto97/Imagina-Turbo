@@ -48,27 +48,30 @@ final class Detector {
 		$active = array_flip( $this->activePlugins() );
 
 		$this->cache = [
-			'server'       => self::server( $_SERVER ),
-			'php'          => PHP_VERSION,
-			'wordpress'    => get_bloginfo( 'version' ),
-			'multisite'    => is_multisite(),
-			'cache_plugin' => self::cachePlugin( $active ),
-			'woocommerce'  => [
+			'server'        => self::server( $_SERVER ),
+			'php'           => PHP_VERSION,
+			'wordpress'     => get_bloginfo( 'version' ),
+			'multisite'     => is_multisite(),
+			'cache_plugin'  => self::cachePlugin( $active, defined( 'SWCFPC_VERSION' ) ),
+			'woocommerce'   => [
 				'active'  => isset( $active['woocommerce/woocommerce.php'] ),
 				'version' => defined( 'WC_VERSION' ) ? (string) constant( 'WC_VERSION' ) : null,
 			],
-			'multilingual' => self::multilingual( $active ),
-			'cloudflare'   => [
+			'multilingual'  => self::multilingual( $active ),
+			'cloudflare'    => [
 				'proxied_request' => isset( $_SERVER['HTTP_CF_RAY'] ) || isset( $_SERVER['HTTP_CF_CONNECTING_IP'] ),
 				'official_plugin' => isset( $active['cloudflare/cloudflare.php'] ),
 			],
-			'object_cache' => function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache(),
-			'opcache'      => self::opcacheEnabled(),
-			'wp_cron'      => [
+			'object_cache'  => function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache(),
+			'opcache'       => 'off' !== self::opcacheState(),
+			// active: activo y se puede leer su estado; no_status: activo, pero el hosting deshabilita
+			// opcache_get_status (Plesk); off: no está activo (0.27.0).
+			'opcache_state' => self::opcacheState(),
+			'wp_cron'       => [
 				'disabled' => defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON,
 			],
-			'sodium'       => function_exists( 'sodium_crypto_secretbox' ),
-			'theme'        => [
+			'sodium'        => function_exists( 'sodium_crypto_secretbox' ),
+			'theme'         => [
 				'stylesheet' => get_stylesheet(),
 				'template'   => get_template(),
 			],
@@ -103,14 +106,21 @@ final class Detector {
 	}
 
 	/**
-	 * @param array<string, int> $active Plugins activos (archivo => índice).
+	 * Plugin de caché de página. Super Page Cache (gratis y Pro) se reconoce por su archivo o por
+	 * SWCFPC_VERSION, que define su bootstrap en las dos versiones (verificado en 5.3.11).
+	 *
+	 * @param array<string, int> $active    Plugins activos (archivo => índice).
+	 * @param bool               $spcLoaded Super Page Cache cargado (SWCFPC_VERSION).
 	 */
-	private static function cachePlugin( array $active ): ?string {
+	public static function cachePlugin( array $active, bool $spcLoaded = false ): ?string {
 		if ( isset( $active['litespeed-cache/litespeed-cache.php'] ) ) {
 			return 'litespeed-cache';
 		}
 		if ( isset( $active['wp-rocket/wp-rocket.php'] ) ) {
 			return 'wp-rocket';
+		}
+		if ( $spcLoaded || isset( $active['wp-cloudflare-page-cache/wp-cloudflare-super-page-cache.php'] ) ) {
+			return 'super-page-cache';
 		}
 		return null;
 	}
@@ -134,10 +144,24 @@ final class Detector {
 		return null;
 	}
 
-	private static function opcacheEnabled(): bool {
-		if ( ! function_exists( 'opcache_get_status' ) ) {
-			return false;
+	/**
+	 * OPcache en el servidor real.
+	 */
+	public static function opcacheState(): string {
+		return self::opcache( extension_loaded( 'Zend OPcache' ), (string) ini_get( 'opcache.enable' ), function_exists( 'opcache_get_status' ) );
+	}
+
+	/**
+	 * Estado de OPcache (función pura). En PHP 8 una función de disable_functions no existe para
+	 * function_exists(): con opcache_get_status deshabilitada (Plesk lo hace) OPcache puede estar
+	 * activo igual. Se mira la extensión y opcache.enable («1», «On», «true»…).
+	 *
+	 * @return string active | no_status | off
+	 */
+	public static function opcache( bool $loaded, string $enable, bool $statusCallable ): string {
+		if ( ! $loaded || ! filter_var( $enable, FILTER_VALIDATE_BOOLEAN ) ) {
+			return 'off';
 		}
-		return (bool) ini_get( 'opcache.enable' );
+		return $statusCallable ? 'active' : 'no_status';
 	}
 }

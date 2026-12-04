@@ -48,10 +48,11 @@ final class HostingController extends Controller {
 		$setting  = (string) $this->container->get( Settings::class )->get( 'hosting_profile', 'auto' );
 		$loopback = HostingProfile::lastLoopback();
 		$advice   = [];
+		$host     = (string) wp_parse_url( home_url(), PHP_URL_HOST );
 		foreach ( is_array( $loopback['checks'] ?? null ) ? $loopback['checks'] : [] as $check ) {
 			$status = is_array( $check ) && is_string( $check['status'] ?? null ) ? $check['status'] : 'ok';
-			if ( 'ok' !== $status && ! isset( $advice[ $status ] ) ) {
-				$advice[ $status ] = HostingProfile::advice( $status, is_string( $loopback['server_ip'] ?? null ) ? $loopback['server_ip'] : '' );
+			if ( 'ok' !== $status && 'none' !== ( $check['impact'] ?? '' ) && ! isset( $advice[ $status ] ) ) {
+				$advice[ $status ] = HostingProfile::advice( $status, is_string( $loopback['server_ip'] ?? null ) ? $loopback['server_ip'] : '', $host );
 			}
 		}
 		$cache  = CacheModule::settings();

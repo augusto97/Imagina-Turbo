@@ -62,6 +62,7 @@ export interface Status {
 		cloudflare: { proxied_request: boolean; official_plugin: boolean };
 		object_cache: boolean;
 		opcache: boolean;
+		opcache_state?: 'active' | 'no_status' | 'off';
 		wp_cron: { disabled: boolean };
 		theme: { stylesheet: string; template: string };
 	};
@@ -355,8 +356,8 @@ export interface FragmentPageResult {
 export interface CacheStatus {
 	enabled: boolean;
 	settings: CacheSettings;
-	adapter: { id: 'litespeed' | 'wp-rocket' | 'none'; server: string; headers_on_hit: boolean; edge_html: boolean; verified: boolean };
-	edge: { available: boolean; supports_tags: boolean };
+	adapter: { id: 'litespeed' | 'wp-rocket' | 'super-page-cache' | 'none'; server: string; headers_on_hit: boolean; edge_html: boolean; verified: boolean };
+	edge: { available: boolean; supports_tags: boolean; via?: string };
 	tags: { prefix: string };
 	queue: { tags: number; urls: number; all: boolean; warm: number };
 	last: { at?: number; tags?: number; urls?: number; all?: boolean; edge?: string; warm?: number };
@@ -1064,10 +1065,16 @@ export type HostingProfileSetting = 'auto' | 'shared' | 'dedicated';
 export interface LoopbackCheck {
 	id: 'home' | 'rest' | 'ajax' | 'cron';
 	url: string;
-	status: 'ok' | 'connection' | 'redirect' | 'auth' | 'limit' | 'cloudflare' | 'forbidden' | 'busy' | 'error';
+	status: 'ok' | 'connection' | 'timeout' | 'redirect' | 'redirect_host' | 'access' | 'auth' | 'limit' | 'cloudflare' | 'forbidden' | 'busy' | 'unexpected' | 'error';
 	code: number;
 	ms: number;
 	message: string;
+	/** A dónde redirige (0.27.0). */
+	location?: string;
+	/** Código de la redirección a la misma ruta que se siguió (http → https); 0 si no hubo (0.27.0). */
+	followed?: number;
+	/** '' afecta; 'internal' no afecta a los visitantes; 'none' no se usa (0.27.0). */
+	impact?: '' | 'internal' | 'visitors' | 'none';
 }
 
 export interface HostingStatus {
@@ -1075,7 +1082,7 @@ export interface HostingStatus {
 	setting: HostingProfileSetting;
 	effective: 'shared' | 'dedicated';
 	server: string;
-	loopback: { at: number; ok: boolean; server_ip: string; checks: LoopbackCheck[] } | null;
+	loopback: { at: number; ok: boolean; server_ip: string; checks: LoopbackCheck[]; outdated?: boolean } | null;
 	affects: Record<LoopbackCheck[ 'id' ], string>;
 	advice: Partial<Record<LoopbackCheck[ 'status' ], string>>;
 	cron: { disabled: boolean; last: number; edge: boolean; steps: string };
@@ -1108,4 +1115,5 @@ export interface AssetCheckReport {
 	failures: AssetCheckFailure[];
 	challenged: boolean;
 	firewall: { probes: AssetCheckProbe[]; blocked: boolean; eight_g: { found: boolean; exception: boolean }; line: string };
+	stale?: { missing: string[]; cache_status: string; age: number } | null;
 }

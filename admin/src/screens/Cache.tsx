@@ -26,6 +26,7 @@ const SIE_OPTIONS = [ 0, DAY, 3 * DAY, 7 * DAY ];
 const ADAPTERS: Record<string, string> = {
 	litespeed: 'LiteSpeed Cache',
 	'wp-rocket': 'WP Rocket',
+	'super-page-cache': 'Super Page Cache',
 	none: __( 'Ninguno (solo edge)' ),
 };
 
@@ -122,8 +123,8 @@ function AdapterCard( { status }: { status: CacheStatus } ) {
 						{ adapter.headers_on_hit ? <Badge tone="green">{ __( 'Sí' ) }</Badge> : <Badge tone="amber">{ __( 'No: purga del edge por URL' ) }</Badge> }
 						{ ! adapter.verified && <Badge className="itb:ml-1">{ __( 'Sin verificar en este servidor' ) }</Badge> }
 					</KeyValue>
-					<KeyValue label={ __( 'HTML en el edge' ) }>{ adapter.edge_html ? __( 'Posible' ) : __( 'No (sus aciertos no llevan cabeceras)' ) }</KeyValue>
-					<KeyValue label={ __( 'Edge conectado' ) }>{ status.edge.available ? __( 'Sí' ) : __( 'No: conecta Cloudflare y activa su módulo (pantalla Cloudflare)' ) }</KeyValue>
+					<KeyValue label={ __( 'HTML en el edge' ) }>{ adapter.id === 'super-page-cache' ? __( 'Lo controla Super Page Cache (su regla de caché y su Cache-Control): Imagina Turbo no envía cabeceras propias al borde y el TTL, SWR y SIE de aquí no se usan' ) : adapter.edge_html ? __( 'Posible' ) : __( 'No (sus aciertos no llevan cabeceras)' ) }</KeyValue>
+					<KeyValue label={ __( 'Edge conectado' ) }>{ status.edge.available ? __( 'Sí' ) : status.edge.via === 'super-page-cache' ? __( 'A través de Super Page Cache: purgar aquí purga también Cloudflare' ) : __( 'No: conecta Cloudflare y activa su módulo (pantalla Cloudflare)' ) }</KeyValue>
 					<KeyValue label={ __( 'Prefijo de tags' ) }>
 						<code className="itb:text-xs">{ status.tags.prefix }-</code>
 					</KeyValue>

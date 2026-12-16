@@ -1,6 +1,6 @@
 <?php
 /**
- * POST /safety/kill-switch, /safety/bypass-cookie, /safety/diag-cookie, /safety/safe-mode/exit.
+ * POST /safety/kill-switch, /safety/optimizations, /safety/bypass-cookie, /safety/diag-cookie, /safety/safe-mode/exit.
  *
  * @package ImaginaTurbo
  */
@@ -16,6 +16,7 @@ use ImaginaTurbo\Core\Runtime;
 use ImaginaTurbo\Core\Safety\AdminBypassCookie;
 use ImaginaTurbo\Core\Safety\KillSwitch;
 use ImaginaTurbo\Core\Safety\SafeMode;
+use ImaginaTurbo\Modules\CacheCoordinator\HtmlSettingsWatch;
 use ImaginaTurbo\Support\Filesystem;
 
 /**
@@ -28,6 +29,17 @@ final class SafetyController extends Controller {
 			'/safety/kill-switch',
 			\WP_REST_Server::CREATABLE,
 			[ $this, 'killSwitch' ],
+			[
+				'enabled' => [
+					'type'     => 'boolean',
+					'required' => true,
+				],
+			]
+		);
+		$this->route(
+			'/safety/optimizations',
+			\WP_REST_Server::CREATABLE,
+			[ $this, 'optimizations' ],
 			[
 				'enabled' => [
 					'type'     => 'boolean',
@@ -90,6 +102,35 @@ final class SafetyController extends Controller {
 			'core',
 			'kill_switch',
 			$enabled ? __( 'Kill switch activado desde el admin.', 'imagina-turbo' ) : __( 'Kill switch desactivado desde el admin.', 'imagina-turbo' ),
+			[ 'user' => get_current_user_id() ]
+		);
+		return $this->ok( $this->container->get( Diagnostics::class )->safety() );
+	}
+
+	/**
+	 * Modo «solo protección»: enabled=true apaga las optimizaciones (crea el archivo bandera).
+	 *
+	 * Purga la caché en un minuto: las páginas guardadas llevan el HTML optimizado y, sin purgar, se
+	 * seguirían sirviendo así (al volver a encender pasa lo mismo al revés).
+	 */
+	public function optimizations( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
+		$network = $this->networkOnly();
+		if ( null !== $network ) {
+			return $network;
+		}
+		$off = (bool) $request->get_param( 'enabled' );
+		if ( ! $off && KillSwitch::optimizationsConstant() ) {
+			return $this->error( 'itb_constant', __( 'El modo solo protección está definido en wp-config.php (ITB_DISABLE_OPTIMIZATIONS). Quítalo de ahí.', 'imagina-turbo' ), 409 );
+		}
+		Filesystem::ensureDataDir( Runtime::$dataDir );
+		if ( KillSwitch::setFile( Runtime::$dataDir, $off, KillSwitch::OPTIMIZATIONS_FILE ) !== $off ) {
+			return $this->error( 'itb_fs', __( 'No se pudo cambiar el archivo del modo solo protección. Revisa los permisos de wp-content/imagina-turbo/.', 'imagina-turbo' ), 500 );
+		}
+		HtmlSettingsWatch::queue( [ 'optimizations_off' ] );
+		$this->container->get( EventLog::class )->warning(
+			'core',
+			$off ? 'optimizations_off' : 'optimizations_on',
+			$off ? __( 'Optimizaciones apagadas desde el admin (solo protección). La caché se purga en un minuto.', 'imagina-turbo' ) : __( 'Optimizaciones encendidas de nuevo desde el admin. La caché se purga en un minuto.', 'imagina-turbo' ),
 			[ 'user' => get_current_user_id() ]
 		);
 		return $this->ok( $this->container->get( Diagnostics::class )->safety() );

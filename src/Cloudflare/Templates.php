@@ -32,6 +32,15 @@ final class Templates {
 
 	public const STATIC_EXTENSIONS = [ 'css', 'js', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'woff', 'woff2', 'ttf', 'ico', 'mp4', 'webm', 'pdf' ];
 
+	/** Sufijo de la regla de Zstandard (0.29.0). */
+	public const ZSTD_REF = 'compress-zstd';
+
+	/**
+	 * Tipos que Cloudflare comprime por defecto: la lista de su ejemplo «Enable Zstandard compression for
+	 * default content types» (Compression Rules, verificado 2026-12-16).
+	 */
+	public const COMPRESSIBLE_TYPES = [ 'text/html', 'text/richtext', 'text/plain', 'text/css', 'text/x-script', 'text/x-component', 'text/x-java-source', 'text/x-markdown', 'application/javascript', 'application/x-javascript', 'text/javascript', 'text/js', 'image/x-icon', 'image/vnd.microsoft.icon', 'application/x-perl', 'application/x-httpd-cgi', 'text/xml', 'application/xml', 'application/rss+xml', 'application/vnd.api+json', 'application/x-protobuf', 'application/json', 'multipart/bag', 'multipart/mixed', 'application/xhtml+xml', 'font/ttf', 'font/otf', 'font/x-woff', 'image/svg+xml', 'application/vnd.ms-fontobject', 'application/ttf', 'application/x-ttf', 'application/otf', 'application/x-otf', 'application/truetype', 'application/opentype', 'application/x-opentype', 'application/font-woff', 'application/eot', 'application/font', 'application/font-sfnt', 'application/wasm', 'application/javascript-binast', 'application/manifest+json', 'application/ld+json', 'application/graphql+json', 'application/geo+json' ];
+
 	/** Cabecera de la variante (en minúsculas, como la pide vary en Cache Rules). */
 	public const VARIANT_HEADER = 'x-itb-variant';
 
@@ -104,7 +113,41 @@ final class Templates {
 				'blocked'     => $this->site->edgeHeaders ? '' : __( 'Solo tiene sentido con la caché del HTML activa.', 'imagina-turbo' ),
 			];
 		}
+
+		// Zstandard (0.29.0): Free ya comprime con Zstandard por defecto; Pro y Business usan Brotli y
+		// Enterprise Gzip, y se cambia con una Compression Rule (acción compress_response). Si el navegador
+		// no acepta zstd, Cloudflare usa Brotli o Gzip.
+		if ( 'free' !== $this->limits->plan() ) {
+			$out[] = [
+				'rule'        => new Rule( Phases::COMPRESSION, $p . self::ZSTD_REF, Rule::DESCRIPTION_PREFIX . 'Zstandard', $this->zstdExpression(), 'compress_response', self::zstdParameters() ),
+				'risk'        => 'safe',
+				'title'       => __( 'Compresión Zstandard', 'imagina-turbo' ),
+				'description' => __( 'HTML, CSS, JS, JSON y fuentes salen con Zstandard a los navegadores que lo aceptan (Chrome, Edge y Firefox): archivos algo más pequeños que con Brotli y que se descomprimen más rápido. Los demás siguen recibiendo Brotli o Gzip. El plan Free ya lo hace por defecto.', 'imagina-turbo' ),
+				'blocked'     => '',
+			];
+		}
 		return $out;
+	}
+
+	public function zstdExpression(): string {
+		return sprintf( '(http.host eq %s and http.response.content_type.media_type in {%s})', self::quote( $this->site->host ), implode( ' ', array_map( [ self::class, 'quote' ], self::COMPRESSIBLE_TYPES ) ) );
+	}
+
+	/**
+	 * Orden de preferencia; «auto» al final deja a Cloudflare elegir si el navegador no acepta ninguno
+	 * (sin él, la respuesta saldría sin comprimir).
+	 *
+	 * @return array{algorithms: list<array{name: string}>}
+	 */
+	public static function zstdParameters(): array {
+		return [
+			'algorithms' => [
+				[ 'name' => 'zstd' ],
+				[ 'name' => 'brotli' ],
+				[ 'name' => 'gzip' ],
+				[ 'name' => 'auto' ],
+			],
+		];
 	}
 
 	/** Preferencia para que el plan nunca cambie un ajuste. */

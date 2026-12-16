@@ -114,6 +114,11 @@ final class ScriptLoadingModule implements ModuleInterface {
 	/**
 	 * Pide la estrategia defer para los scripts que se van a imprimir. El núcleo decide al imprimir si
 	 * cada uno es elegible; aquí solo se descartan los que no deben esperar.
+	 *
+	 * 0.29.0: también prioridad de descarga baja (`fetchpriority`, WordPress 6.9+), salvo que el script
+	 * ya traiga una propia. Un script diferido no hace falta para pintar: así la imagen LCP y las
+	 * fuentes se descargan primero. El núcleo sube la prioridad si un script que depende de este la
+	 * tiene más alta (get_highest_fetchpriority_with_dependents); antes de 6.9 el dato se ignora.
 	 */
 	public static function markDefer(): void {
 		global $wp_scripts;
@@ -125,6 +130,9 @@ final class ScriptLoadingModule implements ModuleInterface {
 		$keep  = DelayJsExclusions::pinnedHandles( $graph, $wp_scripts->queue, DelayJsExclusions::exclusionPatterns() );
 		foreach ( self::deferCandidates( $graph, $wp_scripts->queue, array_merge( self::KEEP, $s['defer_exclude'] ), $keep ) as $handle ) {
 			$wp_scripts->add_data( $handle, 'strategy', 'defer' );
+			if ( ! $wp_scripts->get_data( $handle, 'fetchpriority' ) ) {
+				$wp_scripts->add_data( $handle, 'fetchpriority', 'low' );
+			}
 		}
 	}
 

@@ -11,6 +11,7 @@ namespace ImaginaTurbo\Core;
 
 use ImaginaTurbo\Core\Config\CompiledConfig;
 use ImaginaTurbo\Core\Request\RequestContext;
+use ImaginaTurbo\Core\Safety\KillSwitch;
 
 /**
  * Ningún módulo carga código si está desactivado: en el frontend solo se consulta la config compilada
@@ -63,6 +64,10 @@ final class ModuleRegistry {
 	public function boot( Container $container, CompiledConfig $config, RequestContext $request ): array {
 		foreach ( $config->modules() as $id => $enabled ) {
 			if ( ! $enabled || ! isset( $this->classMap[ $id ] ) || in_array( $id, $this->booted, true ) ) {
+				continue;
+			}
+			// Solo protección (0.29.0): lo que cambia la página no arranca.
+			if ( null !== Runtime::$optimizationsOff && ! in_array( $id, KillSwitch::KEEP_ON, true ) ) {
 				continue;
 			}
 			$class = $this->classMap[ $id ];

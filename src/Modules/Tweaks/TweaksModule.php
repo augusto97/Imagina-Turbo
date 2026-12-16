@@ -23,7 +23,7 @@ use ImaginaTurbo\Core\Runtime;
  */
 final class TweaksModule implements ModuleInterface {
 
-	/** Feeds que redirigen a la portada con el ajuste "feeds". */
+	/** Feeds que responden 410 con el ajuste "feeds" (hasta 0.28.0 redirigían a la portada). */
 	private const FEED_HOOKS = [ 'do_feed', 'do_feed_rdf', 'do_feed_rss', 'do_feed_rss2', 'do_feed_atom', 'do_feed_rss2_comments', 'do_feed_atom_comments' ];
 
 	/** @var array{on: array<string, bool>, revisions: int, autosave: int} */
@@ -79,7 +79,7 @@ final class TweaksModule implements ModuleInterface {
 		}
 		if ( $on['feeds'] ?? false ) {
 			foreach ( self::FEED_HOOKS as $hook ) {
-				add_action( $hook, [ self::class, 'redirectFeed' ], 1 );
+				add_action( $hook, [ self::class, 'feedGone' ], 1 );
 			}
 			remove_action( 'wp_head', 'feed_links', 2 );
 			remove_action( 'wp_head', 'feed_links_extra', 3 );
@@ -182,9 +182,26 @@ final class TweaksModule implements ModuleInterface {
 		return $settings;
 	}
 
-	public static function redirectFeed(): void {
-		wp_safe_redirect( home_url( '/' ), 301 );
+	/**
+	 * 410 en lugar del 301 a la portada (0.29.0): el lector o el bot que sigue la redirección pedía la
+	 * portada completa en cada consulta, y un 301 dice que el contenido se mudó, no que ya no existe. Con
+	 * 410 los buscadores lo retiran y los lectores dejan de consultarlo; la respuesta es texto mínimo.
+	 */
+	public static function feedGone(): void {
+		self::gone();
 		exit;
+	}
+
+	/**
+	 * La respuesta 410 de un feed, sin terminar la petición.
+	 */
+	public static function gone(): void {
+		status_header( 410 );
+		if ( ! headers_sent() ) {
+			header( 'Content-Type: text/plain; charset=utf-8' );
+			header( 'X-Robots-Tag: noindex' );
+		}
+		echo 'Este sitio no publica feeds.';
 	}
 
 	/**

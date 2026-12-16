@@ -346,6 +346,7 @@ function ZoneCard( { status }: { status: CfStatus } ) {
 								</KeyValue>
 							) ) }
 						</dl>
+						<DevelopmentMode development={ data.development ?? null } />
 						<div className="itb:flex itb:flex-col itb:gap-1.5">
 							<span className="itb:font-medium">Smart Shield</span>
 							{ data.smart_shield ? (
@@ -381,6 +382,42 @@ function ZoneCard( { status }: { status: CfStatus } ) {
 				) }
 			</CardContent>
 		</Card>
+	);
+}
+
+// Modo desarrollo (0.29.0): Cloudflare deja de servir desde caché 3 horas y lo apaga solo.
+function DevelopmentMode( { development }: { development: NonNullable<CfZone[ 'development' ]> | null } ) {
+	const client = useQueryClient();
+	const toggle = useAction( ( on: boolean ) => api( 'cloudflare/development-mode', 'POST', { on, confirm: true } ) );
+	const on = development?.on ?? false;
+	const minutes = Math.ceil( ( development?.remaining ?? 0 ) / 60 );
+	return (
+		<div className="itb:flex itb:flex-col itb:gap-1.5">
+			<span className="itb:inline-flex itb:items-center itb:gap-2">
+				<span className="itb:font-medium">{ __( 'Modo desarrollo' ) }</span>
+				{ development && ( on ? <Badge tone="amber">{ `${ __( 'Activo' ) } · ${ minutes } min` }</Badge> : <Badge>{ __( 'Apagado' ) }</Badge> ) }
+			</span>
+			<span className="itb:text-xs itb:text-zinc-500">
+				{ __( 'Cloudflare deja de servir desde su caché (y de optimizar imágenes) durante 3 horas o hasta apagarlo, sin purgar nada: para ver al momento un cambio de CSS o JS. Mientras dura, todas las visitas llegan al servidor.' ) }
+			</span>
+			{ development === null ? (
+				<span className="itb:text-xs itb:text-zinc-500">{ __( 'No se pudo leer (permiso Zone Settings del token).' ) }</span>
+			) : (
+				development.editable && (
+					<span>
+						<Button
+							size="sm"
+							variant="outline"
+							disabled={ toggle.isPending }
+							onClick={ () => toggle.mutate( ! on, { onSuccess: () => void client.invalidateQueries( { queryKey: [ 'cf-zone' ] } ) } ) }
+						>
+							{ toggle.isPending ? __( 'Guardando…' ) : on ? __( 'Desactivar' ) : __( 'Activar 3 horas' ) }
+						</Button>
+					</span>
+				)
+			) }
+			{ toggle.error && <Notice level="error">{ toggle.error.message }</Notice> }
+		</div>
 	);
 }
 

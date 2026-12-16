@@ -250,9 +250,10 @@ final class CloudflareTest extends TestCase {
 			$this->assertContains( $entry['type'], [ 'read', 'edit', 'purge' ] );
 		}
 		// Lo que el enlace no puede rellenar se pide a mano y está en la lista completa.
-		$this->assertCount( 3, CloudflareService::TOKEN_MANUAL );
+		$this->assertCount( 4, CloudflareService::TOKEN_MANUAL );
 		foreach ( CloudflareService::TOKEN_MANUAL as $manual ) {
-			$this->assertNotEmpty( array_filter( CloudflareService::TOKEN_PERMISSIONS, static fn( string $p ): bool => str_starts_with( $p, $manual ) ), $manual );
+			$name = explode( ' (', $manual )[0];
+			$this->assertNotEmpty( array_filter( CloudflareService::TOKEN_PERMISSIONS, static fn( string $p ): bool => str_starts_with( $p, $name ) ), $manual );
 		}
 	}
 
@@ -376,7 +377,7 @@ final class CloudflareTest extends TestCase {
 		// Enterprise: llave de caché en vez de reescritura.
 		$enterprise = new Templates( self::site(), self::limits( 'enterprise' ) );
 		$this->assertSame( [ 'utm_source', 'fbclid' ], $enterprise->htmlParameters()['cache_key']['custom_key']['query_string']['exclude']['list'] );
-		$this->assertCount( 2, $enterprise->rules() );
+		$this->assertSame( [ 'itb-k7-cache-static', 'itb-k7-cache-html', 'itb-k7-compress-zstd' ], array_map( static fn( array $r ): string => $r['rule']->ref, $enterprise->rules() ), 'fuera de Free, Zstandard' );
 
 		// Sin cabeceras del coordinador, el HTML queda bloqueado.
 		$blocked = ( new Templates( self::site( false ), self::limits() ) )->rules();

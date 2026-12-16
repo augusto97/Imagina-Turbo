@@ -130,19 +130,26 @@ final class Diagnostics {
 		$diag     = self::signedCookie( AdminBypassCookie::DIAG_NAME );
 		return [
 			// Estado actual en disco/constante, no el del inicio del request (que puede haber cambiado en este mismo request).
-			'kill_switch'   => [
+			'kill_switch'       => [
 				'active'   => KillSwitch::constantActive() || KillSwitch::fileActive( $dataDir ),
 				'reason'   => KillSwitch::constantActive() ? KillSwitch::REASON_CONSTANT : ( KillSwitch::fileActive( $dataDir ) ? KillSwitch::REASON_FILE : null ),
 				'constant' => KillSwitch::constantActive(),
 				'file'     => KillSwitch::fileActive( $dataDir ),
 			],
-			'bypass_cookie' => $bypass,
-			'diag_cookie'   => $diag,
-			'safe_mode'     => [
+			// Modo «solo protección» (0.29.0): siguen el escudo, el firewall, Turnstile y la coordinación de caché.
+			'optimizations_off' => [
+				'active'   => null !== KillSwitch::optimizationsOff( $dataDir ),
+				'reason'   => KillSwitch::optimizationsOff( $dataDir ),
+				'constant' => KillSwitch::optimizationsConstant(),
+				'file'     => is_file( $dataDir . '/' . KillSwitch::OPTIMIZATIONS_FILE ),
+			],
+			'bypass_cookie'     => $bypass,
+			'diag_cookie'       => $diag,
+			'safe_mode'         => [
 				'active'  => $safeMode->isActive(),
 				'details' => $safeMode->details(),
 			],
-			'data_dir'      => [
+			'data_dir'          => [
 				'path'     => str_replace( ABSPATH, '', $dataDir ),
 				'exists'   => is_dir( $dataDir ),
 				'writable' => is_dir( $dataDir ) && wp_is_writable( $dataDir ),
@@ -230,6 +237,9 @@ final class Diagnostics {
 		}
 		if ( true === ( $safety['kill_switch']['active'] ?? false ) ) {
 			$add( 'warning', 'kill_switch', __( 'El kill switch está activo: el plugin no actúa en el sitio.', 'imagina-turbo' ) );
+		}
+		if ( true === ( $safety['optimizations_off']['active'] ?? false ) && true !== ( $safety['kill_switch']['active'] ?? false ) ) {
+			$add( 'warning', 'optimizations_off', __( 'Las optimizaciones están apagadas (solo protección): siguen el escudo, el firewall, Turnstile y la coordinación de caché. Vuelve a encenderlas en Avanzado cuando termines de revisar.', 'imagina-turbo' ) );
 		}
 		if ( true !== ( $safety['data_dir']['writable'] ?? false ) ) {
 			$add( 'error', 'data_dir', __( 'No se puede escribir en wp-content/imagina-turbo/. Sin ese directorio no hay configuración compilada.', 'imagina-turbo' ) );

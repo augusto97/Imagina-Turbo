@@ -29,6 +29,9 @@ final class Runtime {
 	/** Modo seguro activo (bandera en disco). */
 	public static bool $safeMode = false;
 
+	/** Modo «solo protección» (0.29.0): constant | file | null. */
+	public static ?string $optimizationsOff = null;
+
 	public static ?CompiledConfig $config = null;
 
 	public static ?RequestContext $request = null;
@@ -59,17 +62,18 @@ final class Runtime {
 	 * Restablece el estado (solo pruebas).
 	 */
 	public static function reset(): void {
-		self::$earlyRan        = false;
-		self::$fromMuLoader    = false;
-		self::$killReason      = null;
-		self::$safeMode        = false;
-		self::$config          = null;
-		self::$request         = null;
-		self::$pluginsFiltered = false;
-		self::$filterKey       = '';
-		self::$experiment      = null;
-		self::$mainBooted      = false;
-		self::$dataDir         = '';
-		self::$pluginDir       = '';
+		self::$earlyRan         = false;
+		self::$fromMuLoader     = false;
+		self::$killReason       = null;
+		self::$safeMode         = false;
+		self::$optimizationsOff = null;
+		self::$config           = null;
+		self::$request          = null;
+		self::$pluginsFiltered  = false;
+		self::$filterKey        = '';
+		self::$experiment       = null;
+		self::$mainBooted       = false;
+		self::$dataDir          = '';
+		self::$pluginDir        = '';
 	}
 }

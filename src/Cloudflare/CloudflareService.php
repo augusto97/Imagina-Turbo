@@ -33,6 +33,7 @@ final class CloudflareService {
 		'Zone → Zone WAF → Edit (firewall)',
 		'Zone → Zaraz → Edit (opcional: Google Analytics y Meta desde Cloudflare)',
 		'Zone → Bot Management → Edit (opcional: políticas de bots de IA)',
+		'Zone → Response Compression → Edit (opcional: Zstandard en Pro y Business)',
 	];
 
 	/**
@@ -44,6 +45,7 @@ final class CloudflareService {
 		'Zone → Cache Rules → Edit',
 		'Zone → Transform Rules → Edit',
 		'Zone → Zone WAF → Edit',
+		'Zone → Response Compression → Edit (opcional)',
 	];
 
 	/**
@@ -345,6 +347,8 @@ final class CloudflareService {
 			// Smart Shield (0.21.0): solo lectura. Smart Tiered Cache se gestiona arriba; Argo es de pago y
 			// Cache Reserve y Regional Tiered Cache, de Enterprise.
 			'smart_shield' => $this->inspector()->smartShield(),
+			// Modo desarrollo (0.29.0): se lee aparte del plan, no es un ajuste recomendado.
+			'development'  => $this->inspector()->developmentMode(),
 			// Crawler Hints no tiene API pública: se activa en el panel (Caché → Configuración).
 			'dashboard'    => [
 				'crawler_hints' => 'https://dash.cloudflare.com/?to=/:account/:zone/caching/configuration',
@@ -383,7 +387,7 @@ final class CloudflareService {
 			}
 		}
 		// Las fases del firewall siempre se revisan: si el módulo se apaga, sus reglas se proponen para eliminar.
-		$planner = new Planner( $rules, [ Phases::CACHE, Phases::TRANSFORM, Phases::HEADERS, Phases::WAF, Phases::RATELIMIT ], Templates::settings( $this->site->edgeHeaders, $this->site->zonePrefs ), $this->site->refPrefix, $limits, $this->state );
+		$planner = new Planner( $rules, [ Phases::CACHE, Phases::TRANSFORM, Phases::HEADERS, Phases::WAF, Phases::RATELIMIT, Phases::COMPRESSION ], Templates::settings( $this->site->edgeHeaders, $this->site->zonePrefs ), $this->site->refPrefix, $limits, $this->state );
 		if ( ! $this->site->edgeHeaders ) {
 			$notes[] = __( 'La caché del HTML en el edge necesita el coordinador de caché en modo «Emitir cabeceras para el edge» (pantalla Caché).', 'imagina-turbo' );
 		}
@@ -433,6 +437,35 @@ final class CloudflareService {
 			]
 		);
 		return true;
+	}
+
+	/**
+	 * Modo desarrollo de Cloudflare (0.29.0): el edge deja de servir desde caché (y Polish) durante 3 horas
+	 * o hasta apagarlo; no purga nada. Para ver al momento un cambio de CSS o JS. Cloudflare lo apaga solo,
+	 * así que no se guarda como cambio del plugin ni entra en los snapshots; queda en el registro.
+	 *
+	 * @return array{ok: bool, error: string, development: array{on: bool, remaining: int, editable: bool}|null}
+	 */
+	public function setDevelopmentMode( bool $on ): array {
+		$response = $this->client->patch( Inspector::settingPath( $this->state->zoneId(), 'development_mode' ), [ 'value' => $on ? 'on' : 'off' ] );
+		if ( ! $response->ok() ) {
+			return [
+				'ok'          => false,
+				'error'       => Connector::writeError( $response, 'Zone → Zone Settings → Edit' ),
+				'development' => null,
+			];
+		}
+		$this->events->info(
+			'cloudflare',
+			$on ? 'development_on' : 'development_off',
+			$on ? __( 'Modo desarrollo de Cloudflare activado (3 horas).', 'imagina-turbo' ) : __( 'Modo desarrollo de Cloudflare desactivado.', 'imagina-turbo' ),
+			[ 'user' => get_current_user_id() ]
+		);
+		return [
+			'ok'          => true,
+			'error'       => '',
+			'development' => Inspector::developmentState( $response ),
+		];
 	}
 
 	/**

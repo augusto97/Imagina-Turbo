@@ -67,6 +67,7 @@ final class PlanLimits {
 			Phases::TRANSFORM, Phases::HEADERS => $this->int( 'transform_rules', 10 ),
 			Phases::WAF       => $this->int( 'waf_custom_rules', 5 ),
 			Phases::RATELIMIT => $this->int( 'ratelimit_rules', 1 ),
+			Phases::COMPRESSION => $this->int( 'compression_rules', 10 ),
 			default           => 0,
 		};
 	}

@@ -906,3 +906,25 @@ Revisión de lo nuevo en la plataforma (WordPress 7.2, WooCommerce, PHP, Chrome)
 - [ ] En un sitio con WP Rocket: el HTML lleva una sola precarga de la imagen LCP (la de WP Rocket) y Diagnóstico muestra el consejo de la precarga de enlaces.
 - [ ] En una tienda con LiteSpeed Cache «Cache Mobile»: tras una purga, la portada en un teléfono sale `x-litespeed-cache: hit` sin visita previa.
 - [ ] Tras una semana de visitas, Navegación muestra el reparto por navegador y las causas del INP lento.
+
+## Versión 0.29.0 (prioridades, etiquetas de precarga, Zstandard y modo solo protección)
+
+Segunda parte de la revisión de novedades (Chrome, WooCommerce 11.4, Super Page Cache 5.4.0, Cloudflare). docs/01 (modo seguro y kill switch), docs/02 (secciones 2, 5, 7, 8 y 24) y docs/03 (4.6 y 4.7).
+
+- **Scripts diferidos con prioridad baja**: `fetchpriority="low"` en lo que se difiere, para no competir con la imagen LCP.
+- **Navegación**: cada nivel de anticipación explica cuándo precarga Chrome (la alta pasa a llamarse «Al rozar el enlace»). Las reglas propias llevan etiqueta de conjunto (`itb-predicted`, `itb`), que Chrome 136+ manda en `Sec-Speculation-Tags`; la predictiva va en su propio script y solo cuando el core imprime las suyas.
+- **Super Page Cache Pro**: purga por las etiquetas de cada entrada (`spc_purge_post_tags`) además de por URL.
+- **WooCommerce**: Ajustes de la plataforma muestra la caché de instancias de productos y «destruir sesiones vacías», con su consejo.
+- **Cloudflare**: regla de compresión Zstandard en Pro, Business y Enterprise (permiso opcional *Response Compression*; sin él, el resto del plan se aplica igual) y botón del modo desarrollo en la tarjeta «Zona».
+- **Feeds desactivados**: responden 410 en lugar de redirigir a la portada.
+- **Modo solo protección** (Avanzado, archivo `optimizations-off` o `ITB_DISABLE_OPTIMIZATIONS`): apaga las optimizaciones y deja escudo, firewall, Turnstile y la coordinación de caché; purga la caché al cambiarlo.
+
+**Criterios de aceptación**:
+
+- [x] 428 pruebas unitarias (11 nuevas: prioridad de los diferidos, etiquetas y regla predictiva solo con las reglas del core, tags de Super Page Cache, funciones de WooCommerce, regla Zstandard fuera de Free y motivo del permiso, feeds 410, estado del modo desarrollo, archivo y constante del modo solo protección, módulos que arrancan en ese modo), PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,033 ms).
+- [x] Interfaz con la REST simulada en Chromium: 14 comprobaciones (textos de anticipación y cambio a «Al rozar el enlace», tarjeta «Solo protección» con confirmación, envío y estado, modo desarrollo con sus minutos, apagado y envío, sin errores de JavaScript).
+- [ ] En un sitio con Chrome 136+: DevTools → Application → Speculative loads muestra la regla con la etiqueta `itb-predicted`, y el registro del servidor recibe `Sec-Speculation-Tags`.
+- [ ] En una zona Pro con el permiso: aplicar el plan crea la regla de compresión y `curl -H 'Accept-Encoding: zstd' -I` devuelve `content-encoding: zstd`; sin el permiso, el plan explica cuál falta.
+- [ ] Activar el modo desarrollo desde la tarjeta y comprobar `cf-cache-status: DYNAMIC`; apagarlo y ver de nuevo HIT.
+- [ ] Con «Solo protección»: tras la purga, la portada sale sin `itb-rum-loader`, sin reglas de speculation propias y sin scripts retrasados; el escudo sigue bloqueando `/?author=1`. Al apagarlo, todo vuelve.
+- [ ] En imaginalaweb.com (Super Page Cache Pro): editar una entrada purga sus etiquetas en Cloudflare (registro de Super Page Cache).

@@ -30,6 +30,7 @@ export function Advanced() {
 			{ data && (
 				<div className="itb:grid itb:gap-4 itb:lg:grid-cols-2">
 					<KillSwitchCard safety={ data.safety } />
+					<OptimizationsOffCard safety={ data.safety } />
 					<SignedCookieCard
 						cookie={ data.safety.bypass_cookie }
 						endpoint="safety/bypass-cookie"
@@ -92,6 +93,39 @@ function KillSwitchCard( { safety }: { safety: Safety } ) {
 				title={ confirm ? __( '¿Activar el kill switch?' ) : __( '¿Desactivar el kill switch?' ) }
 				description={ confirm ? __( 'Imagina Turbo dejará de actuar en todo el sitio hasta que lo desactives.' ) : __( 'Imagina Turbo volverá a actuar con su configuración actual.' ) }
 				confirmLabel={ confirm ? __( 'Activar' ) : __( 'Desactivar' ) }
+				destructive={ confirm === true }
+				pending={ action.isPending }
+				onConfirm={ () => action.mutate( confirm === true, { onSettled: () => setConfirm( null ) } ) }
+			/>
+		</Card>
+	);
+}
+
+function OptimizationsOffCard( { safety }: { safety: Safety } ) {
+	const [ confirm, setConfirm ] = useState<boolean | null>( null );
+	const action = useAction( ( enabled: boolean ) => api<Safety>( 'safety/optimizations', 'POST', { enabled } ) );
+	const state = safety.optimizations_off;
+
+	return (
+		<Card>
+			<CardHeader>
+				<div className="itb:flex itb:items-center itb:justify-between itb:gap-3">
+					<CardTitle>{ __( 'Solo protección' ) }</CardTitle>
+					<Switch checked={ state.active } disabled={ state.constant || action.isPending } onCheckedChange={ ( value ) => setConfirm( value ) } aria-label={ __( 'Solo protección' ) } />
+				</div>
+				<CardDescription>{ __( 'Apaga las optimizaciones (assets, scripts, navegación, ajustes rápidos, carga condicional de plugins, RUM) y deja el escudo, el firewall, Turnstile y la coordinación de caché. Sirve para descartar a Imagina Turbo cuando algo se ve o funciona mal, sin dejar el sitio desprotegido.' ) }</CardDescription>
+			</CardHeader>
+			<CardContent>
+				{ state.constant && <Notice level="warning">{ __( 'Está activo por la constante ITB_DISABLE_OPTIMIZATIONS en wp-config.php: quítala de ahí para volver a encender las optimizaciones.' ) }</Notice> }
+				{ ! state.constant && <p className="itb:text-xs itb:text-zinc-500">{ __( 'Al cambiarlo, la caché se purga en un minuto para que las páginas guardadas no sigan con el HTML anterior. Sin acceso al admin: define ITB_DISABLE_OPTIMIZATIONS en wp-config.php o crea el archivo wp-content/imagina-turbo/optimizations-off.' ) }</p> }
+				<ErrorText error={ action.error } />
+			</CardContent>
+			<ConfirmDialog
+				open={ confirm !== null }
+				onOpenChange={ ( open ) => ! open && setConfirm( null ) }
+				title={ confirm ? __( '¿Apagar las optimizaciones?' ) : __( '¿Encender de nuevo las optimizaciones?' ) }
+				description={ confirm ? __( 'El sitio queda solo con la protección y la coordinación de caché. La caché se purga en un minuto.' ) : __( 'Imagina Turbo vuelve a optimizar con su configuración actual. La caché se purga en un minuto.' ) }
+				confirmLabel={ confirm ? __( 'Apagar optimizaciones' ) : __( 'Encender' ) }
 				destructive={ confirm === true }
 				pending={ action.isPending }
 				onConfirm={ () => action.mutate( confirm === true, { onSettled: () => setConfirm( null ) } ) }

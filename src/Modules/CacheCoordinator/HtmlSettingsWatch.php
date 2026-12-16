@@ -74,7 +74,15 @@ final class HtmlSettingsWatch {
 	 * @param mixed $new Valor nuevo.
 	 */
 	public static function onUpdate( mixed $old, mixed $new ): void {
-		$changed = self::changed( $old, $new );
+		self::queue( self::changed( $old, $new ) );
+	}
+
+	/**
+	 * Programa la purga completa en un minuto y anota qué cambió (se acumula si ya había una pendiente).
+	 *
+	 * @param list<string> $changed Ajustes o módulos que cambiaron.
+	 */
+	public static function queue( array $changed ): void {
 		if ( [] === $changed ) {
 			return;
 		}

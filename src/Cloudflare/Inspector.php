@@ -139,6 +139,33 @@ final class Inspector {
 	}
 
 	/**
+	 * Modo desarrollo (0.29.0): GET /zones/{id}/settings/development_mode (verificado en la referencia de
+	 * la API, 2026-12-16). time_remaining son los segundos hasta que caduca (negativo si ya caducó).
+	 *
+	 * @return array{on: bool, remaining: int, editable: bool}|null Null si no se pudo leer.
+	 */
+	public function developmentMode(): ?array {
+		return self::developmentState( $this->client->get( self::settingPath( $this->zoneId, 'development_mode' ) ) );
+	}
+
+	/**
+	 * @return array{on: bool, remaining: int, editable: bool}|null
+	 */
+	public static function developmentState( Response $response ): ?array {
+		if ( ! $response->ok() ) {
+			return null;
+		}
+		$result    = $response->resultArray();
+		$remaining = is_numeric( $result['time_remaining'] ?? null ) ? (int) $result['time_remaining'] : 0;
+		$on        = 'on' === ( $result['value'] ?? '' ) && $remaining > 0;
+		return [
+			'on'        => $on,
+			'remaining' => $on ? $remaining : 0,
+			'editable'  => false !== ( $result['editable'] ?? true ),
+		];
+	}
+
+	/**
 	 * Smart Shield (Smart Tiered Cache, Argo, Cache Reserve y Regional Tiered Cache), solo lectura.
 	 *
 	 * @return array<string, array{value: string, editable: bool}>|null Null si no se pudo leer.

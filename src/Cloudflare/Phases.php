@@ -25,8 +25,17 @@ final class Phases {
 
 	public const RATELIMIT = 'http_ratelimit';
 
+	/** Compression Rules (0.29.0): Zstandard en Pro, Business y Enterprise. */
+	public const COMPRESSION = 'http_response_compression';
+
 	/** Fases que se leen y se guardan en los snapshots. */
-	public const MANAGED = [ self::CACHE, self::TRANSFORM, self::HEADERS, self::WAF, self::RATELIMIT ];
+	public const MANAGED = [ self::CACHE, self::TRANSFORM, self::HEADERS, self::WAF, self::RATELIMIT, self::COMPRESSION ];
+
+	/**
+	 * Fases cuyo permiso es opcional en el token: sin él no se pueden leer, y eso no es un error mientras
+	 * el plugin no haya escrito nada en ellas.
+	 */
+	public const OPTIONAL = [ self::COMPRESSION ];
 
 	public static function label( string $phase ): string {
 		return match ( $phase ) {
@@ -35,6 +44,7 @@ final class Phases {
 			self::HEADERS   => __( 'Cabeceras de la petición', 'imagina-turbo' ),
 			self::WAF       => __( 'Reglas WAF', 'imagina-turbo' ),
 			self::RATELIMIT => __( 'Límite de peticiones', 'imagina-turbo' ),
+			self::COMPRESSION => __( 'Compresión', 'imagina-turbo' ),
 			default         => $phase,
 		};
 	}

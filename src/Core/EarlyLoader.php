@@ -97,6 +97,9 @@ final class EarlyLoader {
 			return;
 		}
 
+		// Antes de cargar la config: ModuleRegistry también lo consulta aunque no haya config compilada.
+		Runtime::$optimizationsOff = KillSwitch::optimizationsOff( Runtime::$dataDir );
+
 		$config = CompiledConfig::load( CompiledConfig::path( Runtime::$dataDir, self::blogId(), self::isMultisite() ) );
 		if ( null === $config ) {
 			// Sin config no se aplica nada en el frontend. El plugin la recompila en admin o cron.
@@ -104,6 +107,14 @@ final class EarlyLoader {
 		}
 		Runtime::$config  = $config;
 		Runtime::$request = ( new RequestClassifier( $config->classifierConfig() ) )->classifyCurrent();
+
+		// Solo protección (0.29.0): el escudo y los fragmentos del coordinador siguen; el filtro de plugins,
+		// el RUM y el perfilador no.
+		if ( null !== Runtime::$optimizationsOff ) {
+			self::maybeShield( $config );
+			self::maybeAjaxFragment( $config );
+			return;
+		}
 
 		self::maybeRum( $config );
 		self::maybeShield( $config );

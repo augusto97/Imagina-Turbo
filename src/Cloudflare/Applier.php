@@ -257,6 +257,11 @@ final class Applier {
 			if ( $current['readable'] && [] === $own ) {
 				continue;
 			}
+			// Un token sin el permiso opcional (compresión) no lee esa fase: si el plugin nunca escribió en
+			// ella, no hay nada que quitar.
+			if ( ! $current['readable'] && in_array( $phase, Phases::OPTIONAL, true ) && null === $this->state->appliedHash( $this->refPrefix . Templates::ZSTD_REF ) ) {
+				continue;
+			}
 			$error = $this->restorePhase( $phase, [], $current );
 			if ( '' !== $error ) {
 				$result['failed'][] = [

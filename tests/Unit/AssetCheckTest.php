@@ -153,6 +153,28 @@ HTML;
 		$this->assertSame( [], AssetCheck::alerts( [ 'at' => $now - 4 * 86400 ] + $images, $now ), 'un informe viejo ya no avisa' );
 	}
 
+	public function test_cloudflare_beacon(): void {
+		$injected = "<script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{\"token\": \"abc\"}'></script>";
+		$this->assertTrue( AssetCheck::hasCloudflareBeacon( '<html><body>x' . $injected . '</body></html>' ) );
+		$this->assertTrue( AssetCheck::hasCloudflareBeacon( '<script data-cf-beacon=\'{"token":"x"}\' src="/cdn-cgi/x.js"></script>' ), 'el atributo basta' );
+		$this->assertFalse( AssetCheck::hasCloudflareBeacon( '<script src="/wp-content/plugins/x/a.js"></script>' ) );
+		$this->assertFalse( AssetCheck::hasCloudflareBeacon( '<p>static.cloudflareinsights.com/beacon.min.js</p>' ), 'un texto que lo menciona no es el script' );
+
+		$now    = 1800000000;
+		$report = [
+			'at'        => $now - 60,
+			'failures'  => [],
+			'firewall'  => [ 'blocked' => false ],
+			'cf_beacon' => true,
+		];
+		$alerts = AssetCheck::alerts( $report, $now );
+		$this->assertSame( [ [ 'info', 'cf_beacon' ] ], array_map( static fn( array $a ): array => [ $a['level'], $a['code'] ], $alerts ) );
+		$this->assertStringContainsString( 'Manage site', $alerts[0]['message'] );
+		$this->assertStringContainsString( 'Enable with JS Snippet installation', $alerts[0]['message'] );
+		$report['cf_beacon'] = false;
+		$this->assertSame( [], AssetCheck::alerts( $report, $now ) );
+	}
+
 	public function test_run_finds_the_blocked_litespeed_css(): void {
 		// mujeron.pe: el CSS combinado con «70be» en el nombre da 403, una imagen 404 y el resto bien.
 		$blockedCss = 'https://mujeron.pe/wp-content/litespeed/css/0f1e70be2c3d4e5f60718293a4b5c6d7.css?ver=a';
@@ -202,6 +224,7 @@ HTML;
 		$this->assertTrue( $report['firewall']['blocked'] );
 		$this->assertTrue( $report['firewall']['probes'][0]['blocked'], 'LiteSpeed' );
 		$this->assertSame( 404, $report['firewall']['probes'][0]['control'] );
+		$this->assertFalse( $report['cf_beacon'] );
 		$this->assertSame( $report, $this->options[ AssetCheck::OPTION ] );
 		$this->assertSame( [ 'asset_firewall', 'asset_broken' ], array_column( AssetCheck::alerts( $report, time() ), 'code' ) );
 	}

@@ -176,7 +176,7 @@ final class Tools {
 			self::tool(
 				'get_vitals',
 				'Métricas reales (RUM)',
-				'Core Web Vitals de visitantes reales: LCP, INP, CLS y TTFB en p75 por plantilla y dispositivo, desglose del TTFB, tipos de navegación, bfcache e imágenes LCP.',
+				'Core Web Vitals de visitantes reales: LCP, INP, CLS y TTFB en p75 por plantilla y dispositivo, desglose del TTFB, tipos de navegación, bfcache, imágenes LCP, LCP e INP por navegador (engines: c Chromium, s WebKit, f Gecko) y los scripts que frenaron las interacciones lentas (inp_causes: p:plugin, t:tema, core, site o dominio).',
 				[
 					'type'                 => 'object',
 					'properties'           => [

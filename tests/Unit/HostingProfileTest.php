@@ -570,4 +570,41 @@ final class HostingProfileTest extends TestCase {
 		$this->assertTrue( Warmer::slow( 3500.0, true ), 'en compartido, 3 s ya es lento' );
 		$this->assertFalse( Warmer::slow( 3500.0 ) );
 	}
+
+	public function test_warmer_also_warms_the_mobile_copy(): void {
+		Functions\when( 'wp_json_encode' )->alias( 'json_encode' );
+		$repo = $this->repository();
+		$repo->add( PurgeQueueRepository::KIND_WARM, array_map( static fn( int $i ): string => 'https://t.com/m-' . $i . '/', range( 1, 7 ) ) );
+		$agents = [];
+		Functions\when( 'wp_remote_get' )->alias(
+			static function ( string $url, array $args ) use ( &$agents ): array {
+				$agents[] = [ $url, $args['user-agent'] ];
+				return [ 'response' => [ 'code' => 200 ] ];
+			}
+		);
+		$warmer = new Warmer( $repo, [], [], [], false, true );
+		$this->assertSame( 5, $warmer->run( 0.1, 4 ), 'la mitad de URLs por lote: las mismas peticiones' );
+		$this->assertCount( 10, $agents );
+		$this->assertSame( [ 'https://t.com/m-1/', Warmer::USER_AGENT ], $agents[0] );
+		$this->assertSame( [ 'https://t.com/m-1/', Warmer::MOBILE_USER_AGENT ], $agents[1] );
+		$this->assertTrue( $warmer->state()['mobile'] );
+		// LiteSpeed Cache (reglas por defecto) y WP Rocket lo ven como teléfono.
+		foreach ( [ 'Mobile', 'Android' ] as $token ) {
+			$this->assertStringContainsString( $token, Warmer::MOBILE_USER_AGENT );
+		}
+		$this->assertStringNotContainsString( 'Tablet', Warmer::MOBILE_USER_AGENT );
+		$this->assertStringEndsWith( Warmer::USER_AGENT, Warmer::MOBILE_USER_AGENT );
+
+		$this->assertSame( 1, Warmer::batch( true, 2 ), 'compartido: una URL (dos peticiones) por lote' );
+		$this->assertSame( Warmer::SHARED_BATCH, Warmer::batch( true ) );
+		$this->assertSame( Warmer::BATCH, Warmer::batch( false ) );
+
+		// El límite del hosting en la copia móvil: la URL vuelve a la cola entera, con las siguientes.
+		$this->queue = [];
+		$repo->add( PurgeQueueRepository::KIND_WARM, [ 'https://t.com/s-1/', 'https://t.com/s-2/' ] );
+		$this->respond( [ 200, 508 ] );
+		$this->assertSame( 0, $warmer->run( 0.1, 4 ) );
+		$this->assertSame( [ 'https://t.com/s-1/', 'https://t.com/s-2/' ], array_column( $this->queue, 'item' ) );
+		$this->assertSame( 508, $warmer->state()['limited_code'] );
+	}
 }

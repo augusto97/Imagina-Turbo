@@ -50,6 +50,7 @@ final class PerfmattersMigration {
 			'disable_rss_feeds'               => 'feeds',
 			'disable_comments'                => 'comments',
 			'remove_jquery_migrate'           => 'jquery_migrate',
+			'disable_random_content'          => 'random_content',
 		];
 		foreach ( $direct as $from => $to ) {
 			if ( $on( $from ) ) {

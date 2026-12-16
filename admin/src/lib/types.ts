@@ -361,7 +361,7 @@ export interface CacheStatus {
 	tags: { prefix: string };
 	queue: { tags: number; urls: number; all: boolean; warm: number };
 	last: { at?: number; tags?: number; urls?: number; all?: boolean; edge?: string; warm?: number };
-	warmer: { last_run: number; warmed: number; errors: number; avg_ms: number; paused_at: number; load: number; seeded_at: number };
+	warmer: { last_run: number; warmed: number; errors: number; avg_ms: number; paused_at: number; load: number; seeded_at: number; mobile?: boolean };
 	sitemaps: string[];
 	fragments: { available: boolean; ajax: string[]; verify: { at: number; pass: boolean; pages: FragmentPageResult[]; error: string } | null };
 	vary_cookies: string[];
@@ -717,6 +717,8 @@ export interface RumReportData {
 	site?: RumVitals[];
 	ttfb: RumTtfb[];
 	bfcache: { reason: string; n: number }[];
+	engines?: { engine: 'c' | 's' | 'f'; n: number; pct: number | null; lcp: number | null; inp: number | null }[];
+	inp_causes?: { reason: string; n: number }[];
 	next: RumEventRow[];
 	lcp: RumEventRow[];
 }
@@ -781,6 +783,7 @@ export interface NavigationStatus {
 	insights: RumInsightsData;
 	no_store: { route: string; n: number }[];
 	elementor: boolean;
+	rocket?: { active: boolean; lcp: boolean; fonts: boolean; lazy_render: boolean; preload_links: boolean };
 	lazy_detected: { docs: LazyDocumentDetected[]; errors: string[]; generated_at: number } | null;
 	budgets: { values: Budgets; defaults: Budgets; state: BudgetState };
 }
@@ -1144,4 +1147,5 @@ export interface AssetCheckReport {
 	challenged: boolean;
 	firewall: { probes: AssetCheckProbe[]; blocked: boolean; eight_g: { found: boolean; exception: boolean }; line: string };
 	stale?: { missing: string[]; cache_status: string; age: number } | null;
+	cf_beacon?: boolean;
 }

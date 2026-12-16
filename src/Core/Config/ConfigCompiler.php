@@ -16,6 +16,7 @@ use ImaginaTurbo\Compat\Resolver;
 use ImaginaTurbo\Core\EarlyLoader;
 use ImaginaTurbo\Core\Environment\Detector;
 use ImaginaTurbo\Core\Environment\HostingProfile;
+use ImaginaTurbo\Modules\Tweaks\RandomContent;
 use ImaginaTurbo\Modules\Tweaks\TweakCatalog;
 use ImaginaTurbo\Modules\WooCart\ThemeSelectors;
 use ImaginaTurbo\Core\Environment\OverlapGuard;
@@ -150,6 +151,9 @@ final class ConfigCompiler {
 			);
 			if ( ! $ok ) {
 				$errors[] = __( 'No se pudo escribir la configuración compilada.', 'imagina-turbo' );
+			} else {
+				// El contenido aleatorio vive en las reglas de reescritura: se regeneran si cambió (0.28.0).
+				RandomContent::sync( Runtime::$config?->toArray(), $data );
 			}
 		}
 

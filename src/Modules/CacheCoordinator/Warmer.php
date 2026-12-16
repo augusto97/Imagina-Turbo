@@ -12,6 +12,11 @@
  * empujando. En un hosting compartido la carga del servidor es la de todas las cuentas y no se mira:
  * lotes de 3 URLs, separados 30 s, y una página que tarde más de 3 s ya pausa el recalentado.
  *
+ * Copia móvil (0.28.0): si la caché guarda aparte la versión móvil (LiteSpeed Cache «Cache Mobile»,
+ * WP Rocket «Caché separada para móviles»), cada URL se pide también como un teléfono Android, que
+ * ambos reconocen («Mobile» y «Android» para LiteSpeed; teléfono y no tableta para WP Rocket). El
+ * lote baja a la mitad de URLs: el servidor recibe las mismas peticiones por lote que antes.
+ *
  * @package ImaginaTurbo
  */
 
@@ -30,6 +35,9 @@ final class Warmer {
 	public const STATE_OPTION = 'itb_warm_state';
 
 	public const USER_AGENT = 'ImaginaTurbo-Warmer/1.0';
+
+	/** Teléfono Android con la marca propia al final (para reconocerlo en los registros). */
+	public const MOBILE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 ' . self::USER_AGENT;
 
 	public const BATCH = 10;
 
@@ -70,6 +78,7 @@ final class Warmer {
 		private readonly array $paths,
 		private readonly array $sitemaps,
 		private readonly bool $shared = false,
+		private readonly bool $mobile = false,
 	) {
 	}
 
@@ -123,41 +132,51 @@ final class Warmer {
 			return 0;
 		}
 
-		$rows    = $this->queue->drain( [ PurgeQueueRepository::KIND_WARM ], $this->shared ? self::SHARED_BATCH : self::BATCH );
-		$done    = 0;
-		$errors  = 0;
-		$ms      = 0.0;
-		$slow    = false;
-		$limited = 0;
+		$agents   = $this->mobile ? [ self::USER_AGENT, self::MOBILE_USER_AGENT ] : [ self::USER_AGENT ];
+		$rows     = $this->queue->drain( [ PurgeQueueRepository::KIND_WARM ], self::batch( $this->shared, count( $agents ) ) );
+		$done     = 0;
+		$errors   = 0;
+		$ms       = 0.0;
+		$requests = 0;
+		$slow     = false;
+		$limited  = 0;
 		foreach ( $rows as $row ) {
-			$start    = microtime( true );
-			$response = wp_remote_get(
-				$row['item'],
-				[
-					'timeout'     => 15,
-					'redirection' => 0,
-					'user-agent'  => self::USER_AGENT,
-					'cookies'     => [],
-					'headers'     => [ 'Accept' => 'text/html' ],
-					'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
-				]
-			);
-			$took     = ( microtime( true ) - $start ) * 1000;
-			$code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
-			// El servidor dice que no puede más: esta URL vuelve a la cola con el resto.
-			if ( in_array( $code, self::LIMIT_CODES, true ) ) {
-				$limited = $code;
-				break;
+			$failed = false;
+			foreach ( $agents as $i => $agent ) {
+				$start    = microtime( true );
+				$response = wp_remote_get(
+					$row['item'],
+					[
+						'timeout'     => 15,
+						'redirection' => 0,
+						'user-agent'  => $agent,
+						'cookies'     => [],
+						'headers'     => [ 'Accept' => 'text/html' ],
+						'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+					]
+				);
+				$took     = ( microtime( true ) - $start ) * 1000;
+				$code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
+				// El servidor dice que no puede más: esta URL vuelve a la cola con el resto.
+				if ( in_array( $code, self::LIMIT_CODES, true ) ) {
+					$limited = $code;
+					break 2;
+				}
+				$ms += $took;
+				++$requests;
+				$failed = $failed || $code < 200 || $code >= 400;
+				if ( self::slow( $took, $this->shared ) ) {
+					$slow = true;
+					// Si falta la copia móvil, la URL vuelve a la cola completa.
+					if ( count( $agents ) - 1 === $i ) {
+						++$done;
+						$errors += $failed ? 1 : 0;
+					}
+					break 2;
+				}
 			}
-			$ms += $took;
 			++$done;
-			if ( $code < 200 || $code >= 400 ) {
-				++$errors;
-			}
-			if ( self::slow( $took, $this->shared ) ) {
-				$slow = true;
-				break;
-			}
+			$errors += $failed ? 1 : 0;
 		}
 		if ( 0 !== $limited ) {
 			$this->queue->add( PurgeQueueRepository::KIND_WARM, array_column( array_slice( $rows, $done ), 'item' ) );
@@ -184,7 +203,7 @@ final class Warmer {
 					'last_run'  => time(),
 					'warmed'    => $state['warmed'] + $done,
 					'errors'    => $state['errors'] + $errors,
-					'avg_ms'    => (int) round( $ms / $done ),
+					'avg_ms'    => (int) round( $ms / $requests ),
 					'paused_at' => time(),
 				]
 			);
@@ -198,7 +217,7 @@ final class Warmer {
 				'last_run'  => time(),
 				'warmed'    => $state['warmed'] + $done,
 				'errors'    => $state['errors'] + $errors,
-				'avg_ms'    => $done > 0 ? (int) round( $ms / $done ) : $state['avg_ms'],
+				'avg_ms'    => $requests > 0 ? (int) round( $ms / $requests ) : $state['avg_ms'],
 				'paused_at' => 0,
 			]
 		);
@@ -219,7 +238,7 @@ final class Warmer {
 	}
 
 	/**
-	 * @return array{last_run: int, warmed: int, errors: int, avg_ms: int, paused_at: int, load: float, seeded_at: int, limited_at: int, limited_code: int, shared: bool}
+	 * @return array{last_run: int, warmed: int, errors: int, avg_ms: int, paused_at: int, load: float, seeded_at: int, limited_at: int, limited_code: int, shared: bool, mobile: bool}
 	 */
 	public function state(): array {
 		$stored = get_option( self::STATE_OPTION, [] );
@@ -235,6 +254,7 @@ final class Warmer {
 			'limited_at'   => (int) ( $stored['limited_at'] ?? 0 ),
 			'limited_code' => (int) ( $stored['limited_code'] ?? 0 ),
 			'shared'       => $this->shared,
+			'mobile'       => $this->mobile,
 		];
 	}
 
@@ -274,6 +294,13 @@ final class Warmer {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * URLs por lote: con la copia móvil, la mitad (las peticiones por lote no cambian).
+	 */
+	public static function batch( bool $shared, int $agents = 1 ): int {
+		return max( 1, intdiv( $shared ? self::SHARED_BATCH : self::BATCH, max( 1, $agents ) ) );
 	}
 
 	public static function slow( float $ms, bool $shared = false ): bool {

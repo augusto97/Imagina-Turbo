@@ -14,6 +14,7 @@
   - Zone → Config Rules / Transform Rules: Edit (solo si se usan; ver 4.3 y 4.5)
   - Zone → Zaraz: Edit (opcional, solo para la sección 10)
   - Zone → Bot Management: Edit (opcional, 0.21.0: políticas de bots de IA de la sección 4.4)
+  - Zone → Response Compression: Edit (opcional, 0.29.0: Zstandard en Pro y Business, sección 4.6)
 - El admin muestra un enlace a la plantilla de creación de token con instrucciones paso a paso.
 - `TokenVault`: cifrar con `sodium_crypto_secretbox` usando una clave derivada de `AUTH_KEY` y `SECURE_AUTH_SALT`. Guardar en una opción autoload = no. Mostrar solo los últimos 4 caracteres. Nunca incluir en exportaciones.
   - **Rotación de salts**: si alguien cambia las claves de `wp-config.php` (plugins de seguridad, limpieza tras un hackeo), el token ya no se puede descifrar. Guardar junto al cifrado un identificador de la clave (`hash` corto de la clave derivada); si no coincide, marcar Cloudflare como "desconectado: reconectar el token", registrar el evento y no reintentar.
@@ -167,6 +168,25 @@ Sin esto, una visita con la cookie de consentimiento, moneda o idioma (cookies `
 - Requisitos: módulo Cloudflare, coordinador en modo cabeceras y al menos una cookie de variación detectada. Riesgo moderado, apagado por defecto (Caché → Variantes por cookie).
 
 **Decisión: sin Worker.** Las islas de un Worker (HTML del edge con los trozos por visita cosidos en el borde) eran la forma de cachear páginas con cookies de variación. Con `vary` y la regla de cabeceras se consigue lo mismo sin pagar Workers Paid (5 USD al mes por cuenta), sin un punto de fallo nuevo (la API no permite elegir fail open por ruta; solo el panel) y sin código en el borde que mantener. El carrito, el único trozo realmente por visita, ya va por Store API (`WooCart`).
+
+### 4.6 Compresión Zstandard (0.29.0, `itb-…-compress-zstd`)
+
+> **Verificado en la documentación de Cloudflare (Compression Rules, 2026-12-16):**
+> - Fase `http_response_compression`, acción `compress_response` con `action_parameters.algorithms` = lista de `{ "name": … }`. Valores: `zstd`, `brotli`, `gzip`, `none`, `auto`, `default`; `auto`, `none` y `default` solo pueden ir al final.
+> - Lo que Cloudflare usa sin reglas: Free ya comprime con Zstandard; Pro y Business, con Brotli; Enterprise, con Gzip.
+> - Límite de reglas de compresión: Free 10 / Pro 25 / Business 50 / Enterprise 300. Permiso del token: *Zone → Response Compression → Edit*.
+
+**Implementado:** fuera del plan Free, el plan propone una regla segura (`Templates::ZSTD_REF`) para el host del sitio y los tipos de texto del ejemplo de Cloudflare (`COMPRESSIBLE_TYPES`: HTML, CSS, JavaScript, JSON, XML, SVG, texto, fuentes…) con `algorithms` = zstd, brotli, gzip, auto: el navegador que entiende Zstandard lo recibe; el resto, Brotli o Gzip como hoy. Zstandard comprime parecido a Brotli y descomprime más rápido, sobre todo en móviles.
+
+- La fase es opcional (`Phases::OPTIONAL`): si el token no tiene el permiso, el plan la marca bloqueada con el motivo «Permiso necesario: «Zone → Response Compression → Edit».» y el resto se aplica igual. «Quitar todo» salta la fase si no se puede leer y Imagina Turbo nunca aplicó la regla.
+- En Free no se propone: ya es el valor de Cloudflare.
+
+### 4.7 Modo desarrollo (0.29.0)
+
+`GET/PATCH /zones/{id}/settings/development_mode` con `{"value":"on"|"off"}` (verificado en la referencia de la API, 2026-12-16). Mientras dura (3 horas o hasta apagarlo) Cloudflare no sirve desde su caché ni optimiza imágenes, sin purgar nada. `time_remaining` son los segundos que faltan (negativo si ya caducó, `false` si nunca se activó).
+
+- La tarjeta «Zona» lo muestra (Activo · N min, o Apagado) con el botón «Activar 3 horas» / «Desactivar» (`POST /cloudflare/development-mode`, permiso *Zone Settings → Edit*). Cada cambio queda en el registro.
+- No pasa por el plan ni por snapshots: es temporal por diseño y Cloudflare lo apaga solo.
 
 ## 5. Purga
 
@@ -328,7 +348,7 @@ El plugin no toca la configuración de Access: su token no tiene permisos de Zer
 
 ## 9. Límites por plan (orientativos — verificar y mantener en el hub)
 
-*Verificado el 2026-10-13 y guardado en `data/cloudflare-limits.json` (actualizable desde el hub):* reglas de caché y Transform Free 10 / Pro 25 / Business 50 / Enterprise 300; WAF personalizadas 5 / 20 / 100 / 1.000; rate limiting 1 / 2 / 5 / 100. Regex solo Business y Enterprise. TTL mínimo del edge: Free 2 h, Pro 1 h, Business y Enterprise 1 s. Rate limiting en Free: solo campos de ruta y bot verificado, periodo y bloqueo de 10 s.
+*Verificado el 2026-10-13 y guardado en `data/cloudflare-limits.json` (actualizable desde el hub):* reglas de caché y Transform Free 10 / Pro 25 / Business 50 / Enterprise 300; reglas de compresión, iguales (verificado el 2026-12-16); WAF personalizadas 5 / 20 / 100 / 1.000; rate limiting 1 / 2 / 5 / 100. Regex solo Business y Enterprise. TTL mínimo del edge: Free 2 h, Pro 1 h, Business y Enterprise 1 s. Rate limiting en Free: solo campos de ruta y bot verificado, periodo y bloqueo de 10 s.
 
 | | Free | Pro | Business |
 |---|---|---|---|

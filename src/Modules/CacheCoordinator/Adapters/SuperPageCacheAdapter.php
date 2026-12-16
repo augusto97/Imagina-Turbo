@@ -13,7 +13,12 @@
  *   el borde. Por eso con este adaptador no se emiten cabeceras propias del borde (edge_html = false):
  *   competirían con las suyas.
  *
- * No entiende tags: las purgas por tag se traducen a URLs.
+ * Las purgas por tag se traducen a URLs. Con la Pro 5.3+ y sus Cache Tags activas, además, cada
+ * entrada se avisa con `do_action( 'spc_purge_post_tags', $post_id, [] )`: es la señal que su propio
+ * código dispara al cambiar una entrada (Cache_Invalidation_Hooks::dispatch_post_tag_purge, verificado
+ * en la 5.4.0) y la Pro la traduce a sus tags (`spc:post:12`…) y purga en Cloudflare cada página que
+ * mostró esa entrada (archivos, portada, widgets), que una lista de URLs no alcanza. Sin la Pro o con
+ * las Cache Tags apagadas nadie escucha la acción y no se dispara.
  *
  * @package ImaginaTurbo
  */
@@ -31,6 +36,12 @@ use ImaginaTurbo\Modules\CacheCoordinator\UrlResolver;
 final class SuperPageCacheAdapter implements CacheAdapter {
 
 	public const PURGE_HOOK = 'swcfpc_purge_cache';
+
+	/** Señal de purga por tags de una entrada (la escucha la Pro con Cache Tags activas). */
+	public const POST_TAGS_HOOK = 'spc_purge_post_tags';
+
+	/** Entradas avisadas por purga como mucho (cada una es una purga por tags de la Pro). */
+	public const MAX_POST_TAGS = 50;
 
 	private bool $listening = false;
 
@@ -57,6 +68,27 @@ final class SuperPageCacheAdapter implements CacheAdapter {
 		if ( [] !== $urls ) {
 			do_action( 'swcfpc_purge_cache', $urls ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- API pública de Super Page Cache.
 		}
+		if ( has_action( self::POST_TAGS_HOOK ) ) {
+			foreach ( self::postIds( $request->tags ) as $id ) {
+				do_action( 'spc_purge_post_tags', $id, [] ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- señal de Super Page Cache.
+			}
+		}
+	}
+
+	/**
+	 * IDs de las entradas de los tags `p-123` (sin repetir, como mucho MAX_POST_TAGS).
+	 *
+	 * @param list<string> $tags Tags sin prefijo.
+	 * @return list<int>
+	 */
+	public static function postIds( array $tags ): array {
+		$ids = [];
+		foreach ( $tags as $tag ) {
+			if ( 1 === preg_match( '/^p-(\d+)$/', $tag, $m ) && (int) $m[1] > 0 ) {
+				$ids[ (int) $m[1] ] = true;
+			}
+		}
+		return array_slice( array_keys( $ids ), 0, self::MAX_POST_TAGS );
 	}
 
 	public function listen( callable $onPurge ): void {

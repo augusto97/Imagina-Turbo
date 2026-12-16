@@ -83,6 +83,21 @@ final class CloudflareController extends Controller {
 			]
 		);
 		$this->route( '/cloudflare/zone', \WP_REST_Server::READABLE, [ $this, 'zone' ] );
+		$this->route(
+			'/cloudflare/development-mode',
+			\WP_REST_Server::CREATABLE,
+			[ $this, 'developmentMode' ],
+			[
+				'on'      => [
+					'type'     => 'boolean',
+					'required' => true,
+				],
+				'confirm' => [
+					'type'    => 'boolean',
+					'default' => false,
+				],
+			]
+		);
 		$this->route( '/cloudflare/plan', \WP_REST_Server::READABLE, [ $this, 'plan' ] );
 		$this->route(
 			'/cloudflare/apply',
@@ -345,6 +360,18 @@ final class CloudflareController extends Controller {
 			return $this->notConnected();
 		}
 		return $this->ok( $this->service()->zone() );
+	}
+
+	/**
+	 * Modo desarrollo (0.29.0). No pide el módulo activo: es temporal y Cloudflare lo apaga solo.
+	 */
+	public function developmentMode( \WP_REST_Request $request ): \WP_REST_Response|\WP_Error {
+		$check = $this->canWrite( $request, false );
+		if ( null !== $check ) {
+			return $check;
+		}
+		$result = $this->service()->setDevelopmentMode( true === $request->get_param( 'on' ) );
+		return $result['ok'] ? $this->ok( $result ) : $this->error( 'itb_cf_write', $result['error'], 400 );
 	}
 
 	public function plan(): \WP_REST_Response|\WP_Error {

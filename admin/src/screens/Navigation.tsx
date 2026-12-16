@@ -22,6 +22,13 @@ const pct = ( v: number | null ) => ( v === null ? '—' : `${ v } %` );
 // Umbrales "bueno" de Core Web Vitals (web.dev): LCP 2,5 s, INP 200 ms, CLS 0,1.
 const tone = ( v: number | null, good: number, poor: number ): 'neutral' | 'green' | 'amber' | 'red' => ( v === null ? 'neutral' : v <= good ? 'green' : v <= poor ? 'amber' : 'red' );
 
+// Tiempos de Chrome 143+ (escritorio) y de 2025–2026 (móvil); otros navegadores usan el respaldo.
+const EAGERNESS_HELP_TEXT = (): Record<NavigationSettings[ 'spec_eagerness' ], string> => ( {
+	conservative: __( 'Chrome precarga al pulsar o tocar el enlace.' ),
+	moderate: __( 'Escritorio: tras 200 ms con el cursor encima. Móvil: los enlaces en pantalla, 500 ms después de dejar de desplazarse.' ),
+	eager: __( 'Escritorio: tras 10 ms con el cursor encima. Móvil: 50 ms después de que el enlace aparece en pantalla. Precarga más páginas que nadie abre.' ),
+} );
+
 export function Navigation() {
 	const { data, isLoading, error, isFetching, refetch } = useQuery( { queryKey: [ 'navigation' ], queryFn: () => api<NavigationStatus>( 'navigation/status' ) } );
 	return (
@@ -119,8 +126,9 @@ function SettingsCard( { status }: { status: NavigationStatus } ) {
 						<Select value={ values.spec_eagerness } onChange={ ( e ) => set( 'spec_eagerness', e.target.value as NavigationSettings[ 'spec_eagerness' ] ) }>
 							<option value="conservative">{ __( 'Al pulsar (conservadora)' ) }</option>
 							<option value="moderate">{ __( 'Al pasar el cursor (moderada)' ) }</option>
-							<option value="eager">{ __( 'En cuanto se ve el enlace (alta)' ) }</option>
+							<option value="eager">{ __( 'Al rozar el enlace (alta)' ) }</option>
 						</Select>
+						<span className="itb:text-xs itb:text-zinc-500">{ EAGERNESS_HELP_TEXT()[ values.spec_eagerness ] }</span>
 					</label>
 				</div>
 				<Toggle label={ __( 'Prefetch predictivo' ) } help={ __( 'Precarga las 2–4 páginas que los visitantes abren después desde cada plantilla (RUM, recalculado cada día).' ) } checked={ values.spec_predictive } onChange={ ( v ) => set( 'spec_predictive', v ) } />

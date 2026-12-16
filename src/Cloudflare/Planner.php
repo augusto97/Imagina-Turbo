@@ -70,7 +70,10 @@ final class Planner {
 			if ( null === $phase || ! $phase['readable'] ) {
 				$changes[] = $base + [
 					'action'  => 'blocked',
-					'reason'  => __( 'No se pudieron leer las reglas de esta fase (permiso del token o plan).', 'imagina-turbo' ),
+					'reason'  => isset( Connector::PHASE_PERMISSIONS[ $rule->phase ] )
+						/* translators: %s: permiso de Cloudflare (por ejemplo «Zone → Response Compression → Edit»). */
+						? sprintf( __( 'No se pudieron leer las reglas de esta fase (permiso del token o plan). Permiso necesario: «%s».', 'imagina-turbo' ), Connector::PHASE_PERMISSIONS[ $rule->phase ] )
+						: __( 'No se pudieron leer las reglas de esta fase (permiso del token o plan).', 'imagina-turbo' ),
 					'current' => null,
 				];
 				continue;

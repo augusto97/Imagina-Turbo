@@ -1,10 +1,11 @@
 {
-	"version": "2026-10-13",
-	"source": "Documentación de Cloudflare y esquema OpenAPI de la API v4 (verificados el 2026-10-13). El hub puede reemplazar este archivo.",
+	"version": "2026-12-16",
+	"source": "Documentación de Cloudflare y esquema OpenAPI de la API v4 (verificados el 2026-10-13; compression_rules, el 2026-12-16). El hub puede reemplazar este archivo.",
 	"plans": {
 		"free": {
 			"cache_rules": 10,
 			"transform_rules": 10,
+			"compression_rules": 10,
 			"waf_custom_rules": 5,
 			"ratelimit_rules": 1,
 			"regex": false,
@@ -17,6 +18,7 @@
 		"pro": {
 			"cache_rules": 25,
 			"transform_rules": 25,
+			"compression_rules": 25,
 			"waf_custom_rules": 20,
 			"ratelimit_rules": 2,
 			"regex": false,
@@ -29,6 +31,7 @@
 		"business": {
 			"cache_rules": 50,
 			"transform_rules": 50,
+			"compression_rules": 50,
 			"waf_custom_rules": 100,
 			"ratelimit_rules": 5,
 			"regex": true,
@@ -41,6 +44,7 @@
 		"enterprise": {
 			"cache_rules": 300,
 			"transform_rules": 300,
+			"compression_rules": 300,
 			"waf_custom_rules": 1000,
 			"ratelimit_rules": 100,
 			"regex": true,

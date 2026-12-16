@@ -11,6 +11,13 @@
  *   lista admite eagerness "immediate", una de documento no.
  * En WordPress < 6.8 se imprime una regla equivalente en wp_footer.
  *
+ * Etiquetas (0.29.0, Chrome 136+): la regla predictiva va en su propio conjunto con "tag":
+ * "itb-predicted" (y la de WordPress < 6.8, con "itb"). Chrome manda la etiqueta en la cabecera
+ * Sec-Speculation-Tags y la muestra en DevTools: así se distingue en los registros del servidor o de
+ * Cloudflare qué precargas pidió Imagina Turbo. Va a nivel de conjunto y no dentro de la regla porque
+ * Chrome anterior a la 136 descarta una regla con una clave que no conoce (verificado en el código de
+ * Chromium 135) y en cambio ignora las claves desconocidas del conjunto.
+ *
  * @package ImaginaTurbo
  */
 
@@ -30,6 +37,12 @@ use ImaginaTurbo\Modules\Profiler\RouteKey;
  */
 final class SpeculationModule implements ModuleInterface {
 
+	/** Etiqueta de la regla de WordPress < 6.8. */
+	public const TAG = 'itb';
+
+	/** Etiqueta de las precargas predictivas (RUM). */
+	public const PREDICTED_TAG = 'itb-predicted';
+
 	public function register( Container $container, RequestContext $request ): void {
 		// Agregar al carrito, cupones, login y logout llegan por wc-ajax, la Store API, admin-ajax o un
 		// formulario: allí se descarta lo precargado con el estado anterior.
@@ -43,11 +56,11 @@ final class SpeculationModule implements ModuleInterface {
 		if ( function_exists( 'wp_get_speculation_rules' ) ) {
 			add_filter( 'wp_speculation_rules_configuration', [ self::class, 'configuration' ], 20 );
 			add_filter( 'wp_speculation_rules_href_exclude_paths', [ self::class, 'exclude' ], 10, 2 );
-			if ( $s['predictive'] ) {
-				add_action( 'wp_load_speculation_rules', [ self::class, 'addPredicted' ] );
-			}
 		} else {
 			add_action( 'wp_footer', [ self::class, 'printLegacy' ] );
+		}
+		if ( $s['predictive'] ) {
+			add_action( 'wp_footer', [ self::class, 'printPredicted' ], 11 );
 		}
 		if ( $s['fallback'] ) {
 			add_action( 'wp_footer', [ self::class, 'printFallback' ], 30 );
@@ -101,24 +114,43 @@ final class SpeculationModule implements ModuleInterface {
 	}
 
 	/**
-	 * Páginas siguientes más probables desde esta plantilla (RUM), con prefetch inmediato.
+	 * Páginas siguientes más probables desde esta plantilla (RUM), con prefetch inmediato, en su propio
+	 * conjunto etiquetado. Solo cuando el núcleo imprimiría sus reglas (sin sesión y con enlaces
+	 * permanentes).
 	 */
-	public static function addPredicted( mixed $rules ): void {
-		if ( ! is_object( $rules ) || ! method_exists( $rules, 'add_rule' ) ) {
+	public static function printPredicted(): void {
+		if ( is_user_logged_in() || ! get_option( 'permalink_structure' ) ) {
 			return;
 		}
-		$urls = self::predictedUrls();
-		if ( [] !== $urls ) {
-			$rules->add_rule(
-				'prefetch',
-				'itb-predicted',
+		if ( function_exists( 'wp_get_speculation_rules_configuration' ) && null === wp_get_speculation_rules_configuration() ) {
+			return;
+		}
+		$rules = self::predictedRules( self::predictedUrls() );
+		if ( null !== $rules ) {
+			wp_print_inline_script_tag( (string) wp_json_encode( $rules, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES ), [ 'type' => 'speculationrules' ] );
+		}
+	}
+
+	/**
+	 * Conjunto de reglas de las páginas predichas (función pura).
+	 *
+	 * @param list<string> $urls URLs absolutas.
+	 * @return array<string, mixed>|null
+	 */
+	public static function predictedRules( array $urls ): ?array {
+		if ( [] === $urls ) {
+			return null;
+		}
+		return [
+			'tag'      => self::PREDICTED_TAG,
+			'prefetch' => [
 				[
 					'source'    => 'list',
 					'urls'      => $urls,
 					'eagerness' => 'immediate',
-				]
-			);
-		}
+				],
+			],
+		];
 	}
 
 	/**
@@ -146,6 +178,7 @@ final class SpeculationModule implements ModuleInterface {
 		$s       = self::settings();
 		$exclude = array_merge( [ '/wp-*.php', '/wp-admin/*', '/wp-content/*', '/*\\?(.+)' ], $s['exclude'] );
 		$rules   = [
+			'tag'      => self::TAG,
 			$s['mode'] => [
 				[
 					'source'    => 'document',
@@ -160,14 +193,6 @@ final class SpeculationModule implements ModuleInterface {
 				],
 			],
 		];
-		$urls    = $s['predictive'] ? self::predictedUrls() : [];
-		if ( [] !== $urls ) {
-			$rules['prefetch'][] = [
-				'source'    => 'list',
-				'urls'      => $urls,
-				'eagerness' => 'immediate',
-			];
-		}
 		wp_print_inline_script_tag( (string) wp_json_encode( $rules, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES ), [ 'type' => 'speculationrules' ] );
 	}
 

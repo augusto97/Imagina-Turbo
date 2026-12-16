@@ -36,6 +36,7 @@ export interface SignedCookie {
 
 export interface Safety {
 	kill_switch: { active: boolean; reason: string | null; constant: boolean; file: boolean };
+	optimizations_off: { active: boolean; reason: string | null; constant: boolean; file: boolean };
 	bypass_cookie: SignedCookie;
 	diag_cookie: SignedCookie;
 	safe_mode: { active: boolean; details: SafeModeDetails | null };
@@ -438,6 +439,7 @@ export interface CfZone {
 	alerts: { level: 'error' | 'warning' | 'info'; message: string }[];
 	phases: { phase: string; label: string; own: number; foreign: number; limit: number }[];
 	smart_shield: Record<string, { value: string; editable: boolean }> | null;
+	development?: { on: boolean; remaining: number; editable: boolean } | null;
 	dashboard: { crawler_hints: string; ai_crawl: string };
 }
 

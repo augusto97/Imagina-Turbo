@@ -51,6 +51,9 @@ final class PlatformAudit {
 	/** Días antes del fin de los parches desde los que se avisa. */
 	private const PHP_NOTICE_DAYS = 180;
 
+	/** WooCommerce 10.3 trae «destruir sesiones vacías» (WC_Session_Handler::destroy_session_if_empty). */
+	private const EMPTY_SESSIONS_SINCE = '10.3';
+
 	/**
 	 * @return array{elementor: list<Check>|null, woodmart: list<Check>|null, woocommerce: list<Check>|null, server: list<Check>}
 	 */
@@ -101,6 +104,10 @@ final class PlatformAudit {
 					'lookup'         => 'yes' === get_option( 'woocommerce_attribute_lookup_enabled' ),
 					'lookup_running' => 'yes' === get_option( 'woocommerce_attribute_lookup_regeneration_in_progress' ),
 					'lookup_aborted' => 'yes' === get_option( 'woocommerce_attribute_lookup_regeneration_aborted' ),
+					// Funciones experimentales (FeaturesController, verificado en WooCommerce 11.4): null si
+					// esta versión no las tiene.
+					'product_cache'  => class_exists( 'Automattic\\WooCommerce\\Internal\\Caches\\ProductCacheController' ) ? 'yes' === get_option( 'woocommerce_feature_product_instance_caching_enabled' ) : null,
+					'empty_sessions' => defined( 'WC_VERSION' ) && version_compare( (string) constant( 'WC_VERSION' ), self::EMPTY_SESSIONS_SINCE, '>=' ) ? 'yes' === get_option( 'woocommerce_feature_destroy-empty-sessions_enabled' ) : null,
 				],
 				$persistent
 			);
@@ -168,7 +175,16 @@ final class PlatformAudit {
 	}
 
 	/**
-	 * @param array{hpos: bool, hpos_cache: bool, lookup: bool, lookup_running: bool, lookup_aborted: bool} $v Ajustes.
+	 * Caché de productos (0.29.0): «Cache Product Objects» guarda cada producto en la caché de objetos
+	 * no persistente durante la petición, así una página con muchos productos no los carga dos veces.
+	 * WooCommerce 11.0+ la activa en tiendas nuevas; las existentes la tienen que encender. Es
+	 * experimental: se sugiere (info), no se exige.
+	 *
+	 * Sesiones vacías (0.29.0): «Clear Customer Sessions When Empty» borra la cookie de sesión de un
+	 * visitante sin datos, así sus páginas siguientes vuelven a salir de caché. Experimental y con avisos
+	 * de compatibilidad de WooCommerce: solo se informa.
+	 *
+	 * @param array{hpos: bool, hpos_cache: bool, lookup: bool, lookup_running: bool, lookup_aborted: bool, product_cache?: bool|null, empty_sessions?: bool|null} $v Ajustes.
 	 * @return list<Check>
 	 */
 	public static function woocommerce( array $v, bool $persistentCache ): array {
@@ -199,6 +215,26 @@ final class PlatformAudit {
 			];
 		} else {
 			$out[] = self::check( 'wc_lookup', __( 'Tabla de atributos', 'imagina-turbo' ), $v['lookup'], __( 'Activa «Usar la tabla de búsqueda» (WooCommerce → Ajustes → Productos → Avanzado): los filtros por color, talla o presentación consultan una tabla en lugar de recorrer todas las variaciones. Si nunca se generó, regenérala primero en WooCommerce → Estado → Herramientas.', 'imagina-turbo' ) );
+		}
+		$productCache = $v['product_cache'] ?? null;
+		if ( null !== $productCache ) {
+			$out[] = [
+				'id'     => 'wc_product_cache',
+				'label'  => __( 'Caché de productos', 'imagina-turbo' ),
+				'status' => $productCache ? 'ok' : 'info',
+				'advice' => $productCache ? '' : __( 'Prueba «Cache Product Objects» (WooCommerce → Ajustes → Avanzado → Funciones): las páginas con muchos productos dejan de cargar el mismo producto varias veces. WooCommerce la marca como experimental: actívala y revisa la tienda, el carrito y el pago.', 'imagina-turbo' ),
+			];
+		}
+		$emptySessions = $v['empty_sessions'] ?? null;
+		if ( null !== $emptySessions ) {
+			$out[] = [
+				'id'     => 'wc_empty_sessions',
+				'label'  => __( 'Sesiones vacías', 'imagina-turbo' ),
+				'status' => 'info',
+				'advice' => $emptySessions
+					? __( '«Clear Customer Sessions When Empty» está activa: WooCommerce borra la cookie de sesión de quien vacía el carrito y sus páginas vuelven a salir de caché. Si una extensión deja de recordar algo del visitante sin carrito, apágala.', 'imagina-turbo' )
+					: __( '«Clear Customer Sessions When Empty» (WooCommerce → Ajustes → Avanzado → Funciones) borra la cookie de sesión de quien vacía el carrito, así sus páginas vuelven a salir de caché. Es experimental y WooCommerce avisa de que puede chocar con extensiones que usan esa cookie: actívala solo si probaste la tienda con ella.', 'imagina-turbo' ),
+			];
 		}
 		return $out;
 	}

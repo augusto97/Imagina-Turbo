@@ -26,11 +26,12 @@ final class Connector {
 
 	/** Permiso de edición que necesita cada fase de reglas (nombres del panel de Cloudflare). */
 	public const PHASE_PERMISSIONS = [
-		Phases::CACHE     => 'Zone → Cache Rules → Edit',
-		Phases::TRANSFORM => 'Zone → Transform Rules → Edit',
-		Phases::HEADERS   => 'Zone → Transform Rules → Edit',
-		Phases::WAF       => 'Zone → Zone WAF → Edit',
-		Phases::RATELIMIT => 'Zone → Zone WAF → Edit',
+		Phases::CACHE       => 'Zone → Cache Rules → Edit',
+		Phases::TRANSFORM   => 'Zone → Transform Rules → Edit',
+		Phases::HEADERS     => 'Zone → Transform Rules → Edit',
+		Phases::WAF         => 'Zone → Zone WAF → Edit',
+		Phases::RATELIMIT   => 'Zone → Zone WAF → Edit',
+		Phases::COMPRESSION => 'Zone → Response Compression → Edit',
 	];
 
 	/** Clave del estado de cada permiso de edición sondeado y la fase con la que se prueba. */

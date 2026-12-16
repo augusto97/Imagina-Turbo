@@ -81,6 +81,7 @@ final class AssetCheck {
 		$visits = [];
 		$assets = [];
 		$cached = null;
+		$beacon = false;
 		foreach ( $pages ?? self::pages() as $page ) {
 			foreach ( self::UA as $device => $agent ) {
 				$response = wp_remote_get( home_url( $page['url'] ), self::args( $agent, 15, 3, false ) );
@@ -94,6 +95,7 @@ final class AssetCheck {
 				if ( 200 !== $status || is_wp_error( $response ) ) {
 					continue;
 				}
+				$beacon = $beacon || self::hasCloudflareBeacon( (string) wp_remote_retrieve_body( $response ) );
 				// La portada tal como la sirve la caché, para compararla con una recién generada.
 				if ( '/' === $page['url'] && 'desktop' === $device ) {
 					$cached = [
@@ -161,6 +163,7 @@ final class AssetCheck {
 			'challenged' => $challenged,
 			'firewall'   => self::firewall(),
 			'stale'      => $stale,
+			'cf_beacon'  => $beacon,
 		];
 		update_option( self::OPTION, $report, false );
 		return $report;
@@ -264,6 +267,15 @@ final class AssetCheck {
 			}
 		}
 		return $missing;
+	}
+
+	/**
+	 * ¿Trae la página el beacon de Cloudflare Web Analytics? Cloudflare lo inyecta en el borde
+	 * (o lo pega un plugin con el fragmento JS): un script y una petición más por visita a otro
+	 * dominio, para medir lo mismo que ya mide el RUM de Imagina Turbo (función pura).
+	 */
+	public static function hasCloudflareBeacon( string $html ): bool {
+		return 1 === preg_match( '#<script\b[^>]*(static\.cloudflareinsights\.com/beacon|data-cf-beacon)#i', $html );
 	}
 
 	/**
@@ -398,6 +410,13 @@ final class AssetCheck {
 					implode( ', ', array_map( 'strval', (array) $stale['missing'] ) ),
 					'' !== (string) ( $stale['cache_status'] ?? '' ) ? sprintf( ' (Cloudflare: %1$s%2$s)', (string) $stale['cache_status'], $age > 0 ? sprintf( ', copia de hace %s h', number_format_i18n( $age / 3600, 1 ) ) : '' ) : ''
 				),
+			];
+		}
+		if ( true === ( $report['cf_beacon'] ?? false ) ) {
+			$alerts[] = [
+				'level'   => 'info',
+				'code'    => 'cf_beacon',
+				'message' => __( 'Cloudflare Web Analytics agrega su beacon (static.cloudflareinsights.com) a cada página: un script y una petición más por visita a otro dominio, para medir lo mismo que ya miden las métricas reales de Imagina Turbo. Quítalo en Cloudflare → Web Analytics → «Manage site» del dominio → «Disable» (o elige «Enable with JS Snippet installation» para que deje de inyectarlo). Si lo pega un plugin o el tema con el fragmento JS, quítalo de ahí.', 'imagina-turbo' ),
 			];
 		}
 		$counts = [

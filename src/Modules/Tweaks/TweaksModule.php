@@ -95,6 +95,10 @@ final class TweaksModule implements ModuleInterface {
 		if ( ( $on['wc_admin'] ?? false ) && in_array( $type, [ RequestType::Admin, RequestType::Rest, RequestType::AdminAjax ], true ) ) {
 			add_filter( 'woocommerce_admin_features', [ self::class, 'withoutWcAdminFeatures' ], 20 );
 		}
+		// En todo tipo de request: las reglas de reescritura se pueden regenerar en cualquiera (0.28.0).
+		if ( $on['random_content'] ?? false ) {
+			add_filter( RandomContent::FILTER, '__return_false' );
+		}
 
 		if ( ! $frontend ) {
 			return;

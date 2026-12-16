@@ -27,6 +27,10 @@
  *   <head>, solo en las plantillas de cada regla.
  * - Elementos diferidos de Elementor (0.17.0, moderado, apagado por defecto): ver LazyElements.
  * - El delay de JS y de fuentes de terceros es del plugin de caché.
+ * - WP Rocket (0.28.0): con su optimización de la imagen LCP activa (above the fold) no se precarga la
+ *   imagen aquí, para que el navegador no baje dos archivos si cada uno elige otro tamaño; la imagen
+ *   sigue sin lazy load y con prioridad alta. Con su «Preload fonts» se dejan las fuentes del RUM y solo
+ *   quedan las elegidas a mano. Ver RocketFeatures.
  *
  * @package ImaginaTurbo
  */
@@ -36,6 +40,7 @@ declare(strict_types=1);
 namespace ImaginaTurbo\Modules\FrontendHints;
 
 use ImaginaTurbo\Core\Container;
+use ImaginaTurbo\Core\Environment\RocketFeatures;
 use ImaginaTurbo\Core\ModuleInterface;
 use ImaginaTurbo\Core\Request\RequestContext;
 use ImaginaTurbo\Core\Request\RequestType;
@@ -223,6 +228,10 @@ final class FrontendHintsModule implements ModuleInterface {
 				self::$hint = self::imageHint( $thumb, apply_filters( 'single_product_archive_thumbnail_size', 'woocommerce_thumbnail' ) ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro de WooCommerce.
 			}
 		}
+		// WP Rocket precarga la imagen LCP que midió: una sola precarga.
+		if ( ( null !== self::$hint || '' !== self::$lcpSrc ) && RocketFeatures::aboveTheFold() ) {
+			return;
+		}
 		if ( null !== self::$hint ) {
 			add_action( 'template_redirect', [ self::class, 'sendLinkHeader' ], 99 );
 			add_action( 'wp_head', [ self::class, 'printHint' ], 2 );
@@ -241,8 +250,9 @@ final class FrontendHintsModule implements ModuleInterface {
 	 * Performance, changelog 2.2.2).
 	 */
 	public static function prepareFonts(): void {
-		$s    = self::settings();
-		$list = $s['fonts'][ RouteKey::template() ] ?? [];
+		$s = self::settings();
+		// Con «Preload fonts» de WP Rocket, las del primer render las precarga él: solo las elegidas a mano.
+		$list = RocketFeatures::fontPreload() ? [] : ( $s['fonts'][ RouteKey::template() ] ?? [] );
 		// Primero las elegidas a mano (todo el sitio), luego las del RUM; hasta 3 sin repetir.
 		$list        = array_merge( $s['fonts_all'], is_array( $list ) ? array_slice( $list, 0, 2 ) : [] );
 		self::$fonts = array_slice( array_values( array_unique( array_filter( $list, static fn( mixed $p ): bool => is_string( $p ) && str_starts_with( $p, '/' ) && ! str_starts_with( $p, '//' ) ) ) ), 0, 3 );

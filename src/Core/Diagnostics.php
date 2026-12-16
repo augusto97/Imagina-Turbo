@@ -254,6 +254,13 @@ final class Diagnostics {
 				$add( 'info', 'overlap', sprintf( __( '%1$s está activo: se apagan los módulos equivalentes (%2$s).', 'imagina-turbo' ), $conflict['slug'], implode( ', ', $conflict['modules'] ) ) );
 			}
 		}
+		// WP Rocket (0.28.0): funciones que repiten las de Imagina Turbo.
+		$hints  = null !== Runtime::$config && Runtime::$config->moduleEnabled( 'frontend_hints' );
+		$lazyEl = \ImaginaTurbo\Modules\FrontendHints\LazyElements::settings();
+		$lazy   = $hints && ( [] !== \ImaginaTurbo\Modules\FrontendHints\FrontendHintsModule::settings()['lazy'] || ( $lazyEl['on'] && [] !== $lazyEl['docs'] ) );
+		foreach ( self::rocketAlerts( \ImaginaTurbo\Core\Environment\RocketFeatures::state(), null !== Runtime::$config && Runtime::$config->moduleEnabled( 'speculation' ), $lazy ) as $alert ) {
+			$alerts[] = $alert;
+		}
 		if ( null === ( $env['cache_plugin'] ?? null ) ) {
 			$add( 'info', 'no_cache_plugin', __( 'No se detectó un plugin de caché de página (LiteSpeed Cache, WP Rocket o Super Page Cache). Imagina Turbo funcionará solo con el edge de Cloudflare.', 'imagina-turbo' ) );
 		}
@@ -291,5 +298,32 @@ final class Diagnostics {
 		];
 		usort( $alerts, static fn( array $a, array $b ): int => $order[ $a['level'] ] <=> $order[ $b['level'] ] );
 		return $alerts;
+	}
+
+	/**
+	 * Avisos por las funciones de WP Rocket que repiten las de Imagina Turbo (función pura).
+	 *
+	 * @param array{active: bool, lcp: bool, fonts: bool, lazy_render: bool, preload_links: bool} $rocket      Estado (RocketFeatures::state()).
+	 * @param bool                                                                                  $speculation Navegación instantánea activa.
+	 * @param bool                                                                                  $lazy        Renderizado o elementos diferidos con reglas.
+	 * @return list<array{level: string, code: string, message: string}>
+	 */
+	public static function rocketAlerts( array $rocket, bool $speculation, bool $lazy ): array {
+		$out = [];
+		if ( $rocket['preload_links'] && $speculation ) {
+			$out[] = [
+				'level'   => 'info',
+				'code'    => 'rocket_preload_links',
+				'message' => __( 'WP Rocket también precarga enlaces con su propio script. Imagina Turbo ya lo hace con Speculation Rules (las del navegador, sin script): desactiva WP Rocket → Preload → «Enable link preloading» para no precargar dos veces ni sumar ese script.', 'imagina-turbo' ),
+			];
+		}
+		if ( $rocket['lazy_render'] && $lazy ) {
+			$out[] = [
+				'level'   => 'warning',
+				'code'    => 'rocket_lazy_render',
+				'message' => __( 'El Lazy Render de WP Rocket y el renderizado o los elementos diferidos de Imagina Turbo hacen lo mismo (content-visibility en las secciones de abajo). Juntos, la altura reservada de una sección puede no coincidir y la página salta al hacer scroll. Deja solo uno: quita las reglas en Imagina Turbo → Navegación, o apaga el de WP Rocket con el filtro rocket_lrc_optimization.', 'imagina-turbo' ),
+			];
+		}
+		return $out;
 	}
 }

@@ -41,6 +41,15 @@ final class ScriptLoadingModule implements ModuleInterface {
 	/** Nunca se difieren: el código en línea del tema y de los plugins los usa al leerse. */
 	public const KEEP = [ 'jquery', 'jquery-core', 'jquery-migrate' ];
 
+	/**
+	 * Nunca se retrasan (0.28.0), aunque un patrón coincida: jQuery y la atribución de pedidos de
+	 * WooCommerce. sourcebuster guarda de dónde llegó la visita (referrer y UTM) al cargar la primera
+	 * página; retrasado hasta la interacción, un visitante que toca un enlace en el móvil navega antes
+	 * de que corra y el pedido queda con origen «Desconocido» (WooCommerce 8.5+,
+	 * src/Internal/Orders/OrderAttributionController.php, verificado en trunk el 2026-12-16).
+	 */
+	public const DELAY_KEEP = [ 'jquery', 'jquery-core', 'jquery-migrate', 'wc-order-attribution', 'sourcebuster-js' ];
+
 	/** Atributo que marca una etiqueta retrasada (el cargador la busca). */
 	public const ATTR = 'data-itb-delay';
 
@@ -220,7 +229,7 @@ final class ScriptLoadingModule implements ModuleInterface {
 		global $wp_scripts;
 		if ( ! isset( self::$delayed[ $handle ] ) ) {
 			$src                      = $wp_scripts instanceof \WP_Scripts && isset( $wp_scripts->registered[ $handle ] ) && is_string( $wp_scripts->registered[ $handle ]->src ) ? $wp_scripts->registered[ $handle ]->src : '';
-			self::$delayed[ $handle ] = ! str_contains( $src, DelayJsExclusions::OWN ) && ! str_starts_with( $handle, 'itb-' ) && self::matches( $src, self::settings()['delay'] );
+			self::$delayed[ $handle ] = ! in_array( $handle, self::DELAY_KEEP, true ) && ! str_contains( $src, DelayJsExclusions::OWN ) && ! str_starts_with( $handle, 'itb-' ) && self::matches( $src, self::settings()['delay'] );
 		}
 		return self::$delayed[ $handle ];
 	}
@@ -307,7 +316,12 @@ final class ScriptLoadingModule implements ModuleInterface {
 		if ( str_starts_with( $id, 'itb-' ) ) {
 			return $attributes;
 		}
-		$delay = 1 === preg_match( '/^(.+)-js-(?:before|after|translations)$/', $id, $m ) && self::handleDelayed( $m[1] );
+		$handle = 1 === preg_match( '/^(.+)-js-(before|after|translations|extra)$/', $id, $m ) ? $m[1] : '';
+		// Los datos y el código de un script protegido (wc_order_attribution, …) tampoco.
+		if ( in_array( $handle, self::DELAY_KEEP, true ) ) {
+			return $attributes;
+		}
+		$delay = '' !== $handle && 'extra' !== $m[2] && self::handleDelayed( $handle );
 		if ( ! $delay && ( ! is_string( $data ) || ! self::matches( $data, self::settings()['delay'] ) ) ) {
 			return $attributes;
 		}

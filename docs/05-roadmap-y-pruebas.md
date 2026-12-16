@@ -885,3 +885,24 @@ En imaginalaweb.com (Plesk + nginx + PHP-FPM 8.4, Cloudflare, Super Page Cache 5
 - [ ] En imaginalaweb.com: `diagnose_site` muestra Super Page Cache y OPcache activo, sin las alertas de OPcache ni de plugin de caché; el consejo de Redis dice que no hay servidor; el loopback explica Cloudflare Access.
 - [ ] Purgar desde Imagina Turbo y comprobar en la portada `cf-cache-status` MISS y después HIT, con `itb-rum-loader` en el HTML.
 - [ ] En un sitio con restos (una copia de imaginalaweb.com antes de la limpieza): los grupos de Jupiter, GOTMLS, Asset CleanUp y demás salen con su peso; quitar del autoload y restaurar devuelven el estado exacto.
+
+## Versión 0.28.0 (novedades de WordPress 7.2, PHP, WP Rocket y el RUM por navegador)
+
+Revisión de lo nuevo en la plataforma (WordPress 7.2, WooCommerce, PHP, Chrome) y de las últimas versiones de WP Rocket (3.24.4) y Perfmatters (2.7.2), que se usa solo como fuente de ideas: en los sitios conviven LiteSpeed Cache o WP Rocket con Imagina Turbo (docs/02, secciones 2, 7, 8, 9, 11, 21 y 23).
+
+- **Contenido aleatorio de WordPress 7.2** (ajuste rápido seguro, activo por defecto): `/random/` y `?random` dejan de redirigir a una entrada al azar (una consulta sin caché por visita). Las reglas de reescritura se regeneran al cambiar el ajuste o el módulo, al actualizar y al desactivar el plugin. La migración de Perfmatters lo importa.
+- **WP Rocket**: con su optimización de la imagen LCP activa, la precarga propia se aparta (la imagen sigue con prioridad alta); con su «Preload fonts», solo quedan las fuentes elegidas a mano. Diagnóstico recomienda apagar su «Enable link preloading» con la navegación instantánea y avisa si su «Lazy render» convive con los elementos diferidos.
+- **Atribución de pedidos de WooCommerce**: `wc-order-attribution` y `sourcebuster-js` nunca se retrasan, y se agregan a las exclusiones de retraso de LiteSpeed Cache y WP Rocket. Retrasados, una compra sin interacción previa perdía su origen.
+- **RUM**: LCP e INP por motor del navegador (Chromium, Safari/WebKit, Firefox) y, con un INP lento, el script que lo causó según los Long Animation Frames (plugin, tema, núcleo o dominio externo). `itb-rum.js` queda en 3,0 KB.
+- **Recalentado de la copia móvil** cuando la caché guarda aparte la versión móvil (LiteSpeed «Cache Mobile», WP Rocket «Caché separada para móviles»), con las mismas peticiones por lote.
+- **Versión de PHP** en Ajustes de la plataforma, con su fin de soporte (8.2 termina el 31-12-2026) y el consejo de pasar a 8.4.
+- **Beacon de Cloudflare Web Analytics**: Recursos del sitio lo detecta y explica cómo quitarlo.
+
+**Criterios de aceptación**:
+
+- [x] 417 pruebas unitarias (9 nuevas: beacon de Cloudflare, versión de PHP, atribución de pedidos sin retraso, motor del navegador y causa del INP, avisos y ajustes de WP Rocket, contenido aleatorio y sus reglas, recalentado móvil), PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto. `itb-rum.js` probado en Node con entradas simuladas de Long Animation Frames (plugin, tema, dominio externo, sin origen, INP rápido, frame que no se solapa).
+- [x] Interfaz con la REST simulada en Chromium: 11 comprobaciones (tarjetas por navegador y de causas del INP, los cuatro avisos de WP Rocket en Navegación, aviso del beacon y versión de PHP en Diagnóstico, sin errores de JavaScript).
+- [ ] En un sitio con WordPress 7.2: `/random/` responde 404 (o la página normal) y vuelve a redirigir al apagar el ajuste o desactivar el plugin.
+- [ ] En un sitio con WP Rocket: el HTML lleva una sola precarga de la imagen LCP (la de WP Rocket) y Diagnóstico muestra el consejo de la precarga de enlaces.
+- [ ] En una tienda con LiteSpeed Cache «Cache Mobile»: tras una purga, la portada en un teléfono sale `x-litespeed-cache: hit` sin visita previa.
+- [ ] Tras una semana de visitas, Navegación muestra el reparto por navegador y las causas del INP lento.

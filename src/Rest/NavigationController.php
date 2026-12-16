@@ -210,6 +210,7 @@ final class NavigationController extends Controller {
 			],
 			'no_store'       => $this->noStore(),
 			'elementor'      => defined( 'ELEMENTOR_VERSION' ),
+			'rocket'         => \ImaginaTurbo\Core\Environment\RocketFeatures::state(),
 			'lazy_detected'  => is_array( get_transient( self::LAZY_TRANSIENT ) ) ? get_transient( self::LAZY_TRANSIENT ) : null,
 		];
 	}

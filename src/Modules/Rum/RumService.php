@@ -151,13 +151,15 @@ final class RumService {
 			'site'       => RumReport::vitals( $hist, true ),
 			'ttfb'       => RumReport::ttfbBreakdown( $hist ),
 			'bfcache'    => array_slice( self::merge( $this->repository->events( 'nrr', $days, 200 ) ), 0, 15 ),
+			'engines'    => RumReport::engines( $hist ),
+			'inp_causes' => array_slice( self::merge( $this->repository->events( 'inp', $days, 200 ) ), 0, 10 ),
 			'next'       => array_slice( $this->repository->events( 'next', $days, 50 ), 0, 30 ),
 			'lcp'        => array_slice( $this->repository->events( 'lcp', $days, 50 ), 0, 30 ),
 		];
 	}
 
 	/**
-	 * Causas de bfcache sumadas entre plantillas.
+	 * Causas de bfcache (o scripts que frenaron interacciones) sumadas entre plantillas.
 	 *
 	 * @param list<array{template: string, device: string, value: string, n: int|string, bits: string}> $rows Filas.
 	 * @return list<array{reason: string, n: int}>

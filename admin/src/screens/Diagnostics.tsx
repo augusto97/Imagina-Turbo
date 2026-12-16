@@ -792,6 +792,7 @@ function SiteAssetsCard() {
 							</Notice>
 						) }
 						{ r.stale && r.stale.missing.length === 0 && <span className="itb:text-xs itb:text-zinc-600">{ __( 'La portada que sirve la caché trae los cargadores de Imagina Turbo.' ) }</span> }
+						{ r.cf_beacon && <Notice level="info">{ __( 'Cloudflare Web Analytics agrega su beacon (static.cloudflareinsights.com) a cada página: un script y una petición más por visita para medir lo mismo que las métricas reales de Imagina Turbo. Quítalo en Cloudflare → Web Analytics → «Manage site» → «Disable» (o «Enable with JS Snippet installation»); si lo pega un plugin o el tema, quítalo de ahí.' ) }</Notice> }
 						{ r.challenged && <Notice level="info">{ __( 'Cloudflare desafía al propio servidor en algunos archivos: esos no se pudieron comprobar (ver Hosting → El sitio llamándose a sí mismo).' ) }</Notice> }
 						{ r.failures.length === 0 ? (
 							<Notice level="success">{ __( 'Todos los archivos revisados cargan.' ) }</Notice>

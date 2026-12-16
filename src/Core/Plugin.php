@@ -666,7 +666,7 @@ final class Plugin {
 						}
 					}
 				}
-				return new Warmer( $c->get( PurgeQueueRepository::class ), $cache['preload_exclude'], $block, $cache['sitemaps'], HostingProfile::compiledShared() );
+				return new Warmer( $c->get( PurgeQueueRepository::class ), $cache['preload_exclude'], $block, $cache['sitemaps'], HostingProfile::compiledShared(), $cache['mobile_split'] );
 			}
 		);
 		$c->set(

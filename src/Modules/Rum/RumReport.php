@@ -138,6 +138,41 @@ final class RumReport {
 	}
 
 	/**
+	 * Por motor del navegador (0.28.0): parte de las visitas y p75 de LCP e INP. CrUX solo cuenta
+	 * Chrome; con Safari 26.2+ y Firefox 144+ aquí se ve también lo que viven los demás.
+	 *
+	 * @param list<Row> $rows Filas agrupadas de itb_rum_hist.
+	 * @return list<array{engine: string, n: int, pct: float|null, lcp: int|null, inp: int|null}>
+	 */
+	public static function engines( array $rows ): array {
+		$count = [];
+		$hist  = [];
+		foreach ( $rows as $row ) {
+			if ( 'eng' === $row['metric'] ) {
+				$count[ (int) $row['bucket'] ] = ( $count[ (int) $row['bucket'] ] ?? 0 ) + (int) $row['n'];
+			} elseif ( 1 === preg_match( '/^(lcp|inp)_([a-z])$/', $row['metric'], $m ) ) {
+				$hist[ $m[2] ][ $m[1] ][ (int) $row['bucket'] ] = ( $hist[ $m[2] ][ $m[1] ][ (int) $row['bucket'] ] ?? 0 ) + (int) $row['n'];
+			}
+		}
+		$total = array_sum( $count );
+		$out   = [];
+		foreach ( RumCollector::ENGINES as $engine => $index ) {
+			$n = $count[ $index ] ?? 0;
+			if ( 0 === $n ) {
+				continue;
+			}
+			$out[] = [
+				'engine' => $engine,
+				'n'      => $n,
+				'pct'    => $total > 0 ? round( 100 * $n / $total, 1 ) : null,
+				'lcp'    => self::p75( $hist[ $engine ]['lcp'] ?? [], self::STEPS['lcp'] ),
+				'inp'    => self::p75( $hist[ $engine ]['inp'] ?? [], self::STEPS['inp'] ),
+			];
+		}
+		return $out;
+	}
+
+	/**
 	 * Resumen de navegación: qué parte se sirvió especulada y cuántas vueltas atrás usaron el bfcache.
 	 *
 	 * @param list<Row> $rows Filas agrupadas de itb_rum_hist.

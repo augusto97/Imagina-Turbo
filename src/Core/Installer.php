@@ -22,6 +22,7 @@ use ImaginaTurbo\Modules\Firewall\HtaccessWriter;
 use ImaginaTurbo\Modules\Firewall\OriginLock;
 use ImaginaTurbo\Modules\PluginFilter\RuleStore;
 use ImaginaTurbo\Modules\Rum\RumInsights;
+use ImaginaTurbo\Modules\Tweaks\RandomContent;
 use ImaginaTurbo\Support\Filesystem;
 use ImaginaTurbo\Support\Jobs;
 
@@ -83,6 +84,8 @@ final class Installer {
 		$this->events->info( 'core', 'deactivate', __( 'Plugin desactivado.', 'imagina-turbo' ) );
 		$this->jobs->unschedule();
 		$this->muLoader->uninstall();
+		// Sin el plugin, /random/ vuelve: las reglas se regeneran sin el filtro (0.28.0).
+		RandomContent::sync( Runtime::$config?->toArray(), [] );
 		$this->compiler->delete();
 
 		// Las reglas del firewall en .htaccess son del plugin: sin él no deben quedarse.

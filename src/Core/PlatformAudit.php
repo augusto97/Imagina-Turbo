@@ -13,6 +13,8 @@
  * - WooCommerce 11.2: woocommerce_custom_orders_table_enabled, woocommerce_hpos_datastore_caching_enabled
  *   (función "HPOS Data Caching", solo con HPOS, recomendada con caché de objetos),
  *   woocommerce_attribute_lookup_enabled y su regeneración (_regeneration_in_progress, _aborted).
+ * - PHP (0.28.0): fin de los parches de seguridad según php.net/supported-versions (2026-12-16):
+ *   8.1 → 31-12-2025, 8.2 → 31-12-2026, 8.3 → 31-12-2027, 8.4 → 31-12-2028, 8.5 → 31-12-2029.
  * - WoodMart 8.5.4: opción xts-woodmart-options, claves leídas de su pantalla de ajustes en un sitio
  *   real: local_google_fonts, google_font_display, font_icon_woff2_preload, lazy_loading,
  *   preload_lcp_image, remove_jquery_migrate.
@@ -33,6 +35,21 @@ final class PlatformAudit {
 
 	/** Filas de wp_postmeta desde las que conviene revisar los índices. */
 	public const INDEX_ROWS = 100000;
+
+	/** Último día con parches de seguridad de cada versión de PHP (php.net/supported-versions). */
+	public const PHP_SECURITY_END = [
+		'8.1' => '2025-12-31',
+		'8.2' => '2026-12-31',
+		'8.3' => '2027-12-31',
+		'8.4' => '2028-12-31',
+		'8.5' => '2029-12-31',
+	];
+
+	/** Versión de PHP que se recomienda al cambiar. */
+	public const PHP_RECOMMENDED = '8.4';
+
+	/** Días antes del fin de los parches desde los que se avisa. */
+	private const PHP_NOTICE_DAYS = 180;
 
 	/**
 	 * @return array{elementor: list<Check>|null, woodmart: list<Check>|null, woocommerce: list<Check>|null, server: list<Check>}
@@ -97,7 +114,7 @@ final class PlatformAudit {
 			'elementor'   => $elementor,
 			'woodmart'    => $woodmart,
 			'woocommerce' => $woo,
-			'server'      => self::server( $persistent, $persistent ? 'none' : self::redis(), $rows, is_plugin_active( 'index-wp-mysql-for-speed/index-wp-mysql-for-speed.php' ), self::lowObjectCacheBenefit() ),
+			'server'      => array_merge( [ self::php( PHP_VERSION, time() ) ], self::server( $persistent, $persistent ? 'none' : self::redis(), $rows, is_plugin_active( 'index-wp-mysql-for-speed/index-wp-mysql-for-speed.php' ), self::lowObjectCacheBenefit() ) ),
 		];
 	}
 
@@ -304,6 +321,41 @@ final class PlatformAudit {
 			];
 		}
 		return $out;
+	}
+
+	/**
+	 * Versión de PHP: avisa desde 180 días antes de que deje de recibir parches de seguridad. Una
+	 * versión más nueva que la tabla (8.6, 9.x) se da por buena.
+	 *
+	 * @return Check
+	 */
+	public static function php( string $version, int $now ): array {
+		$minor = implode( '.', array_slice( explode( '.', $version ), 0, 2 ) );
+		$label = __( 'Versión de PHP', 'imagina-turbo' ) . ' (' . $minor . ')';
+		$end   = self::PHP_SECURITY_END[ $minor ] ?? null;
+		if ( null === $end && version_compare( $minor, (string) array_key_first( self::PHP_SECURITY_END ), '<' ) ) {
+			$end = '2000-01-01';
+		}
+		$endTs = null === $end ? null : (int) strtotime( $end . ' 23:59:59 UTC' );
+		if ( null === $endTs || $endTs - $now > self::PHP_NOTICE_DAYS * 86400 ) {
+			return self::check( 'php_version', $label, true, '' );
+		}
+		$how = sprintf(
+			/* translators: %s: versión recomendada */
+			__( 'Cámbiala a PHP %s en el panel del hosting (ServerAvatar, Plesk o cPanel: versión de PHP del sitio). Antes revisa que el tema y los plugins la soporten, o pruébala en una copia.', 'imagina-turbo' ),
+			self::PHP_RECOMMENDED
+		);
+		return [
+			'id'     => 'php_version',
+			'label'  => $label,
+			'status' => 'warn',
+			'advice' => ( $endTs < $now
+				/* translators: 1: versión, 2: fecha */
+				? sprintf( __( 'PHP %1$s dejó de recibir parches de seguridad el %2$s.', 'imagina-turbo' ), $minor, gmdate( 'd/m/Y', $endTs ) )
+				/* translators: 1: versión, 2: fecha */
+				: sprintf( __( 'PHP %1$s deja de recibir parches de seguridad el %2$s.', 'imagina-turbo' ), $minor, gmdate( 'd/m/Y', $endTs ) )
+			) . ' ' . $how,
+		];
 	}
 
 	/**

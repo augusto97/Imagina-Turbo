@@ -55,6 +55,7 @@ export function Navigation() {
 					<BudgetsCard status={ data } />
 					<VitalsCard report={ data.report } />
 					<TtfbCard report={ data.report } />
+					<BrowsersCard report={ data.report } />
 					<div className="itb:grid itb:gap-4 itb:lg:grid-cols-2 itb:*:min-w-0">
 						<InsightsCard insights={ data.insights } report={ data.report } />
 						<BfcacheCard status={ data } />
@@ -104,6 +105,7 @@ function SettingsCard( { status }: { status: NavigationStatus } ) {
 			</CardHeader>
 			<CardContent className="itb:flex itb:flex-col itb:gap-3 itb:text-[13px]">
 				{ off.length > 0 && <Notice level="info">{ `${ __( 'Módulos apagados:' ) } ${ off.map( ( [ id, m ] ) => ( m.forced_off ? `${ id } (${ m.forced_off })` : id ) ).join( ', ' ) }` }</Notice> }
+				{ status.rocket?.preload_links && status.modules.speculation.enabled && <Notice level="info">{ __( 'WP Rocket también precarga enlaces con su propio script: desactiva WP Rocket → Preload → «Enable link preloading». Speculation Rules lo hace sin script.' ) }</Notice> }
 				<div className="itb:grid itb:gap-3 itb:sm:grid-cols-2">
 					<label className="itb:flex itb:flex-col itb:gap-1">
 						<span className="itb:text-xs itb:font-medium">{ __( 'Modo' ) }</span>
@@ -125,7 +127,9 @@ function SettingsCard( { status }: { status: NavigationStatus } ) {
 				<Toggle label={ __( 'Respaldo para Safari y Firefox' ) } help={ __( 'Script de 1,4 KB que precarga al tocar o pulsar, solo en navegadores sin Speculation Rules.' ) } checked={ values.spec_fallback } onChange={ ( v ) => set( 'spec_fallback', v ) } />
 				<Toggle label={ __( 'View Transitions' ) } help={ __( 'Transición suave entre páginas del mismo sitio (Chrome y Safari recientes). Cambia cómo se ve la navegación: revísala.' ) } checked={ values.view_transitions } onChange={ ( v ) => set( 'view_transitions', v ) } />
 				<Toggle label={ __( 'Prioridad de la imagen LCP' ) } help={ __( 'La imagen principal (la que mide el RUM, la del producto y los primeros productos de un listado) se descarga desde el HTML, sin esperar al lazy load ni a la reescritura de WebP por JavaScript.' ) } checked={ values.hints_lcp } onChange={ ( v ) => set( 'hints_lcp', v ) } />
+				{ status.rocket?.lcp && values.hints_lcp && <Notice level="info">{ __( 'WP Rocket optimiza la imagen LCP (above the fold): la precarga la pone él y la de Imagina Turbo se aparta, para no bajar dos archivos. La imagen sigue sin lazy load y con prioridad alta.' ) }</Notice> }
 				<Toggle label={ __( 'Precarga de fuentes' ) } help={ __( 'Precarga las fuentes del propio sitio que el RUM ve pedir en el primer render de cada plantilla (hasta 2). Llegan antes y el texto no salta al cambiar de fuente. Las de Google Fonts no: actívalas en local en el tema o el constructor.' ) } checked={ values.hints_fonts } onChange={ ( v ) => set( 'hints_fonts', v ) } />
+				{ status.rocket?.fonts && values.hints_fonts && <Notice level="info">{ __( '«Preload fonts» de WP Rocket está activo: las fuentes del primer render las precarga él. Imagina Turbo solo precarga las que escribas abajo.' ) }</Notice> }
 				<label className="itb:flex itb:flex-col itb:gap-1">
 					<span className="itb:font-medium">{ __( 'Fuentes a precargar en todo el sitio' ) }</span>
 					<span className="itb:text-xs itb:text-zinc-500">{ __( 'Hasta 3, una por línea: URL o ruta de un archivo de fuente del propio sitio (woff2, woff, ttf u otf). Úsalo para la fuente del texto principal y la de íconos sin esperar al RUM; van antes que las que decide el RUM.' ) }</span>
@@ -203,6 +207,7 @@ function LazyRenderCard( { status }: { status: NavigationStatus } ) {
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="itb:flex itb:flex-col itb:gap-3 itb:text-[13px]">
+				{ status.rocket?.lazy_render && <Notice level="warning">{ __( 'El Lazy Render de WP Rocket está activo y hace lo mismo (content-visibility en las secciones de abajo). Juntos, la altura reservada puede no coincidir y la página salta al hacer scroll: usa solo uno.' ) }</Notice> }
 				{ rules.length === 0 && <Notice level="info">{ __( 'Sin reglas: no se agrega nada a las páginas.' ) }</Notice> }
 				{ rules.map( ( rule ) => (
 					<div key={ rule.selector } className="itb:flex itb:flex-wrap itb:items-center itb:justify-between itb:gap-2 itb:rounded-md itb:border itb:border-zinc-200 itb:px-3 itb:py-2">
@@ -291,6 +296,7 @@ function LazyElementsCard( { status }: { status: NavigationStatus } ) {
 			</CardHeader>
 			<CardContent className="itb:flex itb:flex-col itb:gap-3 itb:text-[13px]">
 				{ ! status.elementor && <Notice level="info">{ __( 'Elementor no está activo: no hay nada que diferir.' ) }</Notice> }
+				{ status.rocket?.lazy_render && status.settings.lazy_elements && <Notice level="warning">{ __( 'El Lazy Render de WP Rocket también difiere las secciones de abajo. Revisa que no se apliquen los dos a la misma sección: la altura reservada puede no coincidir y la página salta al hacer scroll.' ) }</Notice> }
 				<Toggle
 					label={ __( 'Activar elementos diferidos' ) }
 					help={ __( 'También en Elementor, por elemento: clase CSS itb-lazy (al acercarse a la pantalla), itb-lazy-interaction (en la primera interacción, para desplegables) e itb-lazy-h600 para reservar 600 px de alto mientras tanto.' ) }
@@ -639,6 +645,89 @@ function TtfbCard( { report }: { report: RumReportData } ) {
 				) }
 			</CardContent>
 		</Card>
+	);
+}
+
+const ENGINE_LABEL: Record<string, string> = { c: 'Chromium (Chrome, Edge, Samsung)', s: 'WebKit (Safari y todo iOS)', f: 'Gecko (Firefox)' };
+
+function culpritLabel( value: string ): string {
+	if ( value.startsWith( 'p:' ) ) {
+		return `${ __( 'Plugin' ) } ${ value.slice( 2 ) }`;
+	}
+	if ( value.startsWith( 't:' ) ) {
+		return `${ __( 'Tema' ) } ${ value.slice( 2 ) }`;
+	}
+	if ( value === 'core' ) {
+		return __( 'WordPress (núcleo)' );
+	}
+	if ( value === 'site' ) {
+		return __( 'El propio sitio (código en línea u otro archivo)' );
+	}
+	return value.startsWith( 'h:' ) ? value.slice( 2 ) : value;
+}
+
+function BrowsersCard( { report }: { report: RumReportData } ) {
+	const engines = report.engines ?? [];
+	const causes = report.inp_causes ?? [];
+	return (
+		<div className="itb:grid itb:gap-4 itb:lg:grid-cols-2 itb:*:min-w-0">
+			<Card>
+				<CardHeader>
+					<CardTitle>{ __( 'Por navegador (p75, 7 días)' ) }</CardTitle>
+					<CardDescription>{ __( 'Google (CrUX) solo cuenta Chrome. Safari 26.2 y Firefox 144 ya miden LCP e INP: aquí se ve lo que viven los visitantes de iPhone. Con versiones anteriores la visita cuenta pero sin LCP ni INP.' ) }</CardDescription>
+				</CardHeader>
+				<CardContent className="itb:overflow-x-auto itb:text-[13px]">
+					{ engines.length === 0 ? (
+						<p className="itb:m-0 itb:text-zinc-500">{ __( 'Todavía no hay datos (se miden desde la 0.28.0).' ) }</p>
+					) : (
+						<table className="itb:w-full itb:border-collapse">
+							<thead>
+								<tr className="itb:text-left itb:text-xs itb:text-zinc-500">
+									<th className="itb:py-1 itb:pr-3 itb:font-medium">{ __( 'Motor' ) }</th>
+									<th className="itb:py-1 itb:pr-3 itb:text-right itb:font-medium">{ __( 'Visitas' ) }</th>
+									<th className="itb:py-1 itb:pr-3 itb:text-right itb:font-medium">LCP</th>
+									<th className="itb:py-1 itb:text-right itb:font-medium">INP</th>
+								</tr>
+							</thead>
+							<tbody>
+								{ engines.map( ( e ) => (
+									<tr key={ e.engine } className="itb:border-t itb:border-zinc-100">
+										<td className="itb:py-1.5 itb:pr-3">{ ENGINE_LABEL[ e.engine ] ?? e.engine }</td>
+										<td className="itb:py-1.5 itb:pr-3 itb:text-right itb:tabular-nums">{ `${ e.n } (${ pct( e.pct ) })` }</td>
+										<td className="itb:py-1.5 itb:pr-3 itb:text-right">
+											<Badge tone={ tone( e.lcp, 2500, 4000 ) }>{ ms( e.lcp ) }</Badge>
+										</td>
+										<td className="itb:py-1.5 itb:text-right">
+											<Badge tone={ tone( e.inp, 200, 500 ) }>{ ms( e.inp ) }</Badge>
+										</td>
+									</tr>
+								) ) }
+							</tbody>
+						</table>
+					) }
+				</CardContent>
+			</Card>
+			<Card>
+				<CardHeader>
+					<CardTitle>{ __( 'Qué frena las interacciones (INP lento)' ) }</CardTitle>
+					<CardDescription>{ __( 'En las visitas con un INP de 200 ms o más, el script que más tiempo ocupó el navegador durante esa interacción (Long Animation Frames, solo Chrome). Si uno se repite, es el primero que revisar: retrasarlo, quitarlo de las páginas donde no hace falta o cambiarlo.' ) }</CardDescription>
+				</CardHeader>
+				<CardContent className="itb:text-[13px]">
+					{ causes.length === 0 ? (
+						<p className="itb:m-0 itb:text-zinc-500">{ __( 'Sin interacciones lentas registradas (se miden desde la 0.28.0).' ) }</p>
+					) : (
+						<ul className="itb:m-0 itb:list-none itb:p-0">
+							{ causes.map( ( r ) => (
+								<li key={ r.reason } className="itb:flex itb:justify-between itb:gap-2 itb:border-b itb:border-zinc-100 itb:py-1 itb:last:border-b-0">
+									<span>{ culpritLabel( r.reason ) }</span>
+									<span className="itb:tabular-nums">{ r.n }</span>
+								</li>
+							) ) }
+						</ul>
+					) }
+				</CardContent>
+			</Card>
+		</div>
 	);
 }
 

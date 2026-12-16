@@ -121,6 +121,16 @@ final class DelayJsExclusions {
 	public const INLINE_PAIRS = [ 'wcUpdateDependencyRegistry' ];
 
 	/**
+	 * Atribución de pedidos de WooCommerce (0.28.0): sourcebuster y order-attribution, en
+	 * assets/js/sourcebuster/ y assets/js/frontend/ (OrderAttributionController, verificado en trunk el
+	 * 2026-12-16). Guardan el origen de la visita al cargar la primera página: con el retraso de WP
+	 * Rocket o LiteSpeed, un toque en el móvil navega antes de que corran y el pedido queda «Desconocido».
+	 * Ni WP Rocket 3.24.4 ni LiteSpeed Cache 7.9.5 los excluyen por su cuenta. Son literales: sirven
+	 * para los dos.
+	 */
+	public const WOO_ATTRIBUTION = [ '/assets/js/sourcebuster/sourcebuster', '/assets/js/frontend/order-attribution' ];
+
+	/**
 	 * Marca la etiqueta de un script que no se debe diferir ni retrasar.
 	 *
 	 * @param mixed $tag    Etiqueta.
@@ -371,13 +381,14 @@ final class DelayJsExclusions {
 	}
 
 	/**
+	 * @param bool|null $woo ¿Hay WooCommerce? (null: se mira WC_VERSION; para pruebas).
 	 * @return list<string>
 	 */
-	public static function patterns(): array {
+	public static function patterns( ?bool $woo = null ): array {
 		$list = Runtime::$config?->get( 'delay_js', [] );
 		$list = is_array( $list ) ? array_values( array_filter( $list, 'is_string' ) ) : [];
 		// Solo hay lista con WP Rocket o LSCache activos: entonces también los scripts propios.
-		return [] === $list ? [] : array_values( array_unique( array_merge( $list, [ self::OWN ], self::INLINE_PAIRS ) ) );
+		return [] === $list ? [] : array_values( array_unique( array_merge( $list, [ self::OWN ], self::INLINE_PAIRS, ( $woo ?? defined( 'WC_VERSION' ) ) ? self::WOO_ATTRIBUTION : [] ) ) );
 	}
 
 	/**

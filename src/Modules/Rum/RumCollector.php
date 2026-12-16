@@ -6,8 +6,11 @@
  * tema; usa $wpdb, que WordPress ya cargó. Solo agrega contadores:
  * - itb_rum_hist: histogramas por hora, plantilla, dispositivo y métrica (LCP, INP, CLS, TTFB, tipo de
  *   navegación, peso de la carga). El p75 sale de los histogramas.
- * - itb_rum_events: por día, el elemento LCP, la página siguiente y las causas de bfcache, con un mapa de
- *   64 bits del hash de la IP para estimar visitantes distintos. La IP no se guarda.
+ * - itb_rum_events: por día, el elemento LCP, la página siguiente, las causas de bfcache y el script que
+ *   frenó la peor interacción (0.28.0), con un mapa de 64 bits del hash de la IP para estimar visitantes
+ *   distintos. La IP no se guarda.
+ * - Motor del navegador (0.28.0, del User-Agent del beacon): Chromium, WebKit (Safari y todo iOS) o
+ *   Gecko (Firefox). Safari 26.2 y Firefox 144 ya miden LCP e INP; CrUX solo cuenta Chrome.
  *
  * Los beacons no se autentican: cualquiera puede mandar datos falsos. Por eso se valida el origen, se
  * limita por IP (si hay APCu) y lo que se usa para cambiar el sitio exige muchas muestras de muchos
@@ -57,6 +60,13 @@ final class RumCollector {
 		'f' => 5, // servida desde prefetch.
 	];
 
+	/** Motores del navegador (métrica "eng" y sufijo de lcp_*, inp_*). */
+	public const ENGINES = [
+		'c' => 0, // Chromium: Chrome, Edge, Samsung Internet, Opera.
+		's' => 1, // WebKit: Safari y cualquier navegador de iOS.
+		'f' => 2, // Gecko: Firefox.
+	];
+
 	/**
 	 * Edad mínima (s) del HTML para contar la visita como servida desde una copia guardada. Por debajo,
 	 * la página se generó para esa visita (con margen para el desfase del reloj del visitante).
@@ -101,7 +111,8 @@ final class RumCollector {
 		}
 		$rum       = Runtime::$config?->get( 'rum', [] );
 		$templates = is_array( $rum ) && is_array( $rum['templates'] ?? null ) ? array_values( array_filter( $rum['templates'], 'is_string' ) ) : [];
-		$rows      = self::rows( $beacon, self::ipBit( $ip, gmdate( 'Y-m-d' ) ), time(), $templates );
+		$agent     = is_string( $_SERVER['HTTP_USER_AGENT'] ?? null ) ? substr( $_SERVER['HTTP_USER_AGENT'], 0, 512 ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- solo se compara con expresiones fijas.
+		$rows      = self::rows( $beacon, self::ipBit( $ip, gmdate( 'Y-m-d' ) ), time(), $templates, self::engine( $agent ), $host );
 		if ( [] === $rows['hist'] && [] === $rows['events'] ) {
 			return 400;
 		}
@@ -118,9 +129,11 @@ final class RumCollector {
 	 *
 	 * @param array<mixed> $b         Beacon.
 	 * @param list<string> $templates Plantillas conocidas (vacío = cualquiera).
+	 * @param string       $engine    Motor del navegador (c, s, f) o vacío.
+	 * @param string       $host      Dominio del sitio (el script que frenó una interacción desde aquí cuenta como "site").
 	 * @return array{hist: list<array{0: string, 1: string, 2: string, 3: string, 4: int}>, events: list<array{0: string, 1: string, 2: string, 3: string, 4: string, 5: string}>}
 	 */
-	public static function rows( array $b, string $ipBit, int $now, array $templates = [] ): array {
+	public static function rows( array $b, string $ipBit, int $now, array $templates = [], string $engine = '', string $host = '' ): array {
 		$out      = [
 			'hist'   => [],
 			'events' => [],
@@ -144,7 +157,14 @@ final class RumCollector {
 		] as $metric => [ $value, $step, $max ] ) {
 			if ( is_int( $value ) && $value >= 0 && $value <= 120000 ) {
 				$out['hist'][] = [ $hour, $template, $device, $metric, min( $max, intdiv( $value, $step ) ) ];
+				// LCP e INP también por motor (0.28.0).
+				if ( isset( self::ENGINES[ $engine ] ) && ( 'lcp' === $metric || 'inp' === $metric ) ) {
+					$out['hist'][] = [ $hour, $template, $device, $metric . '_' . $engine, min( $max, intdiv( $value, $step ) ) ];
+				}
 			}
+		}
+		if ( isset( self::ENGINES[ $engine ] ) ) {
+			$out['hist'][] = [ $hour, $template, $device, 'eng', self::ENGINES[ $engine ] ];
 		}
 		// Peso de la carga (0.19.0): peticiones y KB de JS, CSS y total hasta el evento load.
 		foreach ( [
@@ -197,12 +217,48 @@ final class RumCollector {
 		if ( '' !== $from && '' !== $to ) {
 			$out['events'][] = [ $day, 'next', $from, $device, $to, $ipBit ];
 		}
+		$culprit = self::culprit( $b['is'] ?? null, $host );
+		if ( '' !== $culprit ) {
+			$out['events'][] = [ $day, 'inp', $template, $device, $culprit, $ipBit ];
+		}
 		foreach ( array_slice( is_array( $b['x'] ?? null ) ? $b['x'] : [], 0, 5 ) as $reason ) {
 			if ( is_string( $reason ) && 1 === preg_match( '/^[a-z0-9_\- ]{1,40}$/i', $reason ) ) {
 				$out['events'][] = [ $day, 'nrr', $template, $device, strtolower( $reason ), $ipBit ];
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * Motor del navegador por el User-Agent: en iOS todos son WebKit (también Chrome y Firefox).
+	 */
+	public static function engine( string $agent ): string {
+		return match ( true ) {
+			1 === preg_match( '/iPhone|iPad|iPod/', $agent ) => 's',
+			1 === preg_match( '#Firefox/#', $agent ) => 'f',
+			1 === preg_match( '#Chrome/|Chromium/#', $agent ) => 'c',
+			1 === preg_match( '#Safari/#', $agent ) => 's',
+			default => '',
+		};
+	}
+
+	/**
+	 * Script que frenó la peor interacción: p:slug (plugin), t:slug (tema), core, site (el propio
+	 * dominio, también el código en línea) o h:dominio (de otro sitio).
+	 */
+	public static function culprit( mixed $value, string $host ): string {
+		if ( ! is_string( $value ) || strlen( $value ) > 100 ) {
+			return '';
+		}
+		$value = strtolower( $value );
+		if ( 'core' === $value || 1 === preg_match( '/^[pt]:[a-z0-9._\-]{1,80}$/', $value ) ) {
+			return $value;
+		}
+		if ( 1 !== preg_match( '/^h:([a-z0-9][a-z0-9.\-]{0,98})$/', $value, $m ) ) {
+			return '';
+		}
+		$own = (string) preg_replace( '/:\d+$/', '', strtolower( $host ) );
+		return '' !== $own && ( $m[1] === $own || 'www.' . $m[1] === $own || 'www.' . $own === $m[1] ) ? 'site' : $value;
 	}
 
 	/**

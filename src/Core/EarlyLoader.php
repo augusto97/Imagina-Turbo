@@ -94,6 +94,14 @@ final class EarlyLoader {
 
 		if ( is_file( Runtime::$dataDir . '/' . self::SAFE_MODE_FLAG ) ) {
 			Runtime::$safeMode = true;
+			// La guardia temprana del escudo sigue en modo seguro (0.30.0): no depende de nada más, y si no,
+			// provocar el modo seguro bastaba para abrir XML-RPC y la enumeración de usuarios.
+			$config = CompiledConfig::load( CompiledConfig::path( Runtime::$dataDir, self::blogId(), self::isMultisite() ) );
+			if ( null !== $config ) {
+				Runtime::$request = ( new RequestClassifier( $config->classifierConfig() ) )->classifyCurrent();
+				self::maybeShield( $config );
+				Runtime::$request = null;
+			}
 			return;
 		}
 
@@ -208,6 +216,17 @@ final class EarlyLoader {
 			if ( ! in_array( $request->method, [ 'GET', 'HEAD' ], true ) && self::sensitivePost( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing -- solo se miran los nombres.
 				return;
 			}
+			// Ni con parámetros que WooCommerce procesa en cualquier petición antes de wc-ajax (0.30.0): un
+			// webhook (?wc-api=), añadir o quitar del carrito, pagar un pedido o cerrar sesión con la regla
+			// de otro endpoint se saltaba los plugins que validan (mínimos, límites, antifraude).
+			if ( self::sideEffectParams( $_GET ) || self::sideEffectParams( $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- solo se miran los nombres.
+				return;
+			}
+			// Una regla que ya dio un fatal deja de aplicarse en el acto (0.30.0), sin esperar al siguiente
+			// request de admin o cron que la desactiva: así no se acumulan fatales hasta el modo seguro.
+			if ( is_file( Runtime::$dataDir . '/' . self::FILTER_FAULTS ) && self::faulted( $key ) ) {
+				return;
+			}
 			$remove             = $rule['p'];
 			Runtime::$filterKey = $key;
 		}
@@ -231,9 +250,9 @@ final class EarlyLoader {
 		$type      = $request->type;
 		$candidate = RequestType::StaticMiss === $type
 			|| RequestType::XmlRpc === $type
-			|| ( ( RequestType::FrontendHtml === $type || RequestType::WcAjax === $type ) && isset( $_GET['author'] ) ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- solo se comprueba si existe.
+			|| ( in_array( $type, [ RequestType::FrontendHtml, RequestType::WcAjax, RequestType::Other ], true ) && ( isset( $_GET['author'] ) || isset( $_POST['author'] ) ) ) // phpcs:ignore WordPress.Security.NonceVerification -- solo se comprueba si existe.
 			|| ( RequestType::FrontendHtml === $type && self::facetCandidate( $config ) )
-			|| ( in_array( $type, [ RequestType::Rest, RequestType::WcAjax, RequestType::FrontendHtml ], true ) && ( str_contains( $request->path, '/users' ) || isset( $_GET['rest_route'] ) ) ) // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- solo se comprueba si existe.
+			|| ( in_array( $type, [ RequestType::Rest, RequestType::WcAjax, RequestType::FrontendHtml ], true ) && ( str_contains( $request->path, '/users' ) || isset( $_GET['rest_route'] ) || isset( $_POST['rest_route'] ) ) ) // phpcs:ignore WordPress.Security.NonceVerification -- solo se comprueba si existe.
 			|| isset( $_SERVER['HTTP_SEC_PURPOSE'] ) || isset( $_SERVER['HTTP_PURPOSE'] );
 		if ( ! $candidate ) {
 			return;
@@ -244,7 +263,7 @@ final class EarlyLoader {
 		}
 		require_once Runtime::$pluginDir . '/src/Modules/Shield/EarlyGuard.php';
 		$rest     = $config->get( 'rest_prefix', 'wp-json' );
-		$response = \ImaginaTurbo\Modules\Shield\EarlyGuard::decide( $type, $request->path, is_string( $rest ) ? $rest : 'wp-json', $shield, $_GET, $_COOKIE, $_SERVER ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- solo lectura para decidir un bloqueo.
+		$response = \ImaginaTurbo\Modules\Shield\EarlyGuard::decide( $type, $request->path, is_string( $rest ) ? $rest : 'wp-json', $shield, $_GET, $_COOKIE, $_SERVER, $_POST ); // phpcs:ignore WordPress.Security.NonceVerification -- solo lectura para decidir un bloqueo.
 		if ( null !== $response ) {
 			\ImaginaTurbo\Modules\Shield\EarlyGuard::respond( $response );
 		}
@@ -261,6 +280,38 @@ final class EarlyLoader {
 	public static function sensitivePost( array $post ): bool {
 		foreach ( self::SENSITIVE_POST as $field ) {
 			if ( isset( $post[ $field ] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * La clave tiene un fatal pendiente en filter-faults.php.
+	 */
+	private static function faulted( string $key ): bool {
+		if ( ! class_exists( DataFile::class, false ) ) {
+			require_once Runtime::$pluginDir . '/src/Core/Safety/DataFile.php';
+		}
+		foreach ( DataFile::lines( Runtime::$dataDir . '/' . self::FILTER_FAULTS ) as $row ) {
+			if ( is_array( $row ) && ( $row['k'] ?? null ) === $key ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Parámetros con efectos que WooCommerce o el core atienden en cualquier petición (0.30.0). */
+	public const SIDE_EFFECT_PARAMS = [ 'wc-api', 'add-to-cart', 'remove_item', 'undo_item', 'pay_for_order', 'customer-logout', 'order_again' ];
+
+	/**
+	 * La petición lleva alguno de esos parámetros.
+	 *
+	 * @param array<mixed> $params $_GET o $_POST.
+	 */
+	public static function sideEffectParams( array $params ): bool {
+		foreach ( self::SIDE_EFFECT_PARAMS as $name ) {
+			if ( isset( $params[ $name ] ) ) {
 				return true;
 			}
 		}

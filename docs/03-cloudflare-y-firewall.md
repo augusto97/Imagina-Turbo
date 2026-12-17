@@ -309,6 +309,20 @@ Una regla propia que alguien cambió en el panel de Cloudflare aparece como «Mo
 
 **Implementado en la fase 4** (`HtaccessWriter`): el bloque va **al principio** del archivo (detrás del de WordPress, la regla `[L]` de `index.php` terminaría antes). Cubre métodos TRACE/TRACK/DEBUG, recorrido de directorios, `base64_`, `union select`, `<script`, `GLOBALS`/`_REQUEST` como parámetro, `/etc/passwd` y `eval(` en el query (salvo `/wc-api/` y `?wc-api=`), archivos sensibles, PHP en uploads, `readme.html` y `license.txt`. Respaldo completo en `itb_htaccess_backup`, autoprueba de portada, un producto y `/wp-json/` con un parámetro único, y restauración automática si alguna no responde 200. Probado en OpenLiteSpeed: lee las reglas después de reiniciar el servidor; quitar el bloque deja el archivo idéntico al original.
 
+### Correcciones de la auditoría de seguridad (0.30.0)
+
+Las reglas cambian de hash: un sitio que ya las aplicó ve el cambio pendiente en Cloudflare → Plan (y en Firewall) y lo aplica como siempre, con snapshot. El `.htaccess` escrito por una versión anterior aparece como «de una versión anterior» con el botón «Actualizar las reglas».
+
+- **Exención de webhooks más estrecha**: antes bastaba con que el query contuviera `wc-api=` en cualquier ruta, así que `/?x=../../etc/passwd&wc-api=1` se saltaba todas las reglas. Ahora solo exime `?wc-api=` con valor en la portada (o `/index.php`), y las rutas de webhooks (`/wc-api/`, `/index.php/wc-api/` y las de la matriz) solo si la ruta no lleva `..` ni `%` (`safePath`). Las excepciones de ruta del dueño llevan la misma condición: `/excepcion/../wp-config.php` ya no pasa por ellas.
+- **Host con y sin `www.`**: cada regla compara `http.host in {"tienda.com" "www.tienda.com"}`. Con la variante que el sitio no usa, todas las reglas se saltaban.
+- **Ataques**: además de `union select`, también `union all select`, `union+all+select`, `union/*` y `*/select` (comentarios SQL en lugar del espacio). La regla de `?author=` compara `lower(url_decode(query))`, así que `%61uthor=` o `AUTHOR=` no la saltan.
+- **PHP en uploads**: cualquier ruta bajo `/wp-content/uploads/` que contenga `.php` (también `x.php.jpg` y `x.php/algo`) o termine en `phtml`, `pht`, `phar` o `phps`. Igual en el `.htaccess`: `\.(php\d?|phtml|pht|phar|phps)(/|\.|$)`.
+- **Países**: la regla deja pasar `wp-cron.php` y la IP pública del propio servidor (la que vio la prueba de conexión, `itb_loopback_check`), además de los bots verificados. Con «solo estos países», el cron por visita y las llamadas del sitio a sí mismo (recalentado, auditorías, verificador) salían desde un país fuera de la lista y quedaban desafiadas.
+- **Límite de peticiones**: las rutas con y sin barra final (`/wp-login.php/` respondía igual y no contaba), el checkout de la Store API con y sin versión y con `/index.php` (`/wp-json/wc/store/checkout` sigue respondiendo) y, en Pro o superior, también `?rest_route=/wc/store…` en la portada (la misma API sin enlaces permanentes).
+- **Token**: la URL para crear el token ya no lleva `zoneId=all`. Ese parámetro preseleccionaba **todas las zonas** de la cuenta y un token con permisos de escritura sobre todas es mucho más peligroso si se filtra. El dueño elige la zona del sitio.
+- **`.htaccess`**: las excepciones de `wc-api` y de la portada usan la ruta real de la instalación (`homeRegex`: `/` o `/tienda/`), no cualquier ruta que empiece por ese texto; el `union` cubre las mismas variantes que en el edge.
+- **Origen cerrado**: una cabecera `CF-Ray` inventada ya no hace pasar una petición directa por Cloudflare. Con `CF-Ray`, cuenta como «Cloudflare» si `REMOTE_ADDR` es la IP real del visitante, y como «Cloudflare con la IP del proxy» solo si `REMOTE_ADDR` está en los rangos publicados de Cloudflare; si no, es directa.
+
 ### Capa 4 — Guardia PHP mínima
 
 Ver módulo `Shield` (bloqueos baratos antes de cargar plugins). Sin WAF completo en PHP.

@@ -47,6 +47,8 @@ final class FleetPolicy {
 		'shield_xmlrpc',
 		'shield_rest_users',
 		'shield_heartbeat',
+		'shield_login',
+		'shield_login_attempts',
 		'shield_heartbeat_admin',
 		'shield_heartbeat_editor',
 		'shield_filter_limit',
@@ -73,6 +75,21 @@ final class FleetPolicy {
 		'db_schedule_days',
 		'budgets',
 	];
+
+	/** Interruptores de protección que el hub solo puede encender (0.30.0). */
+	public const REMOTE_ON_ONLY = [ 'shield_static', 'shield_author', 'shield_xmlrpc', 'shield_rest_users', 'shield_login', 'firewall_ratelimit' ];
+
+	/** Límites que el hub solo puede bajar (0.30.0); 0 apaga el límite, así que tampoco se acepta. */
+	public const REMOTE_LOWER_ONLY = [ 'shield_login_attempts', 'shield_filter_limit' ];
+
+	/** Muestreos con tope desde el hub (0.30.0): los mismos que tiene el conector. */
+	public const REMOTE_RATE_CAPS = [
+		'profiler_sample_rate' => 0.1,
+		'rum_rate'             => 0.2,
+	];
+
+	/** Módulos de protección que el hub no puede apagar (0.30.0). */
+	public const PROTECTIVE_MODULES = [ 'shield', 'firewall', 'turnstile' ];
 
 	/**
 	 * Valida la plantilla recibida. Null si no tiene la forma esperada.
@@ -237,6 +254,55 @@ final class FleetPolicy {
 	/**
 	 * Comparación estable (los ajustes vienen de JSON: 1 y 1.0, listas con el mismo contenido).
 	 */
+	/**
+	 * Lo que se puede aplicar de una diferencia cuando la plantilla la aplica el hub (0.30.0): la misma
+	 * diferencia, una recortada o null si solo relajaría la protección del sitio. Con la clave del hub
+	 * comprometida, lo peor que llega por plantilla es un ajuste de rendimiento, nunca un sitio con el
+	 * escudo, el firewall o el límite de intentos apagados, ni cambios en la base de datos.
+	 *
+	 * @param Drift $item Diferencia.
+	 * @return Drift|null
+	 */
+	public static function remoteSafe( array $item ): ?array {
+		$key     = $item['key'];
+		$current = $item['current'] ?? ( 'setting' === $item['kind'] ? Settings::defaults()[ $key ] ?? null : null );
+		$desired = $item['desired'];
+		if ( 'module' === $item['kind'] ) {
+			return in_array( $key, self::PROTECTIVE_MODULES, true ) && true !== $desired ? null : $item;
+		}
+		if ( 'setting' !== $item['kind'] ) {
+			return $item;
+		}
+		if ( str_starts_with( $key, 'db_' ) ) {
+			return null;
+		}
+		if ( in_array( $key, self::REMOTE_ON_ONLY, true ) ) {
+			return true === $desired ? $item : null;
+		}
+		if ( in_array( $key, self::REMOTE_LOWER_ONLY, true ) ) {
+			$now = is_numeric( $current ) ? (int) $current : PHP_INT_MAX;
+			return is_numeric( $desired ) && (int) $desired > 0 && ( 0 === $now || (int) $desired < $now ) ? $item : null;
+		}
+		if ( isset( self::REMOTE_RATE_CAPS[ $key ] ) ) {
+			$now  = is_numeric( $current ) ? (float) $current : 0.0;
+			$want = is_numeric( $desired ) ? (float) $desired : 0.0;
+			$want = $want > $now ? min( $want, max( $now, self::REMOTE_RATE_CAPS[ $key ] ) ) : $want;
+			return self::same( $want, $now ) ? null : [ 'desired' => $want ] + $item;
+		}
+		if ( 'firewall_rules' === $key ) {
+			// Mapa id => bool sobre los valores por defecto: el hub puede encender reglas, no apagarlas.
+			$now  = is_array( $current ) ? $current : [];
+			$want = $now;
+			foreach ( is_array( $desired ) ? $desired : [] as $id => $on ) {
+				if ( true === $on || false === ( $now[ $id ] ?? null ) ) {
+					$want[ $id ] = $on;
+				}
+			}
+			return self::same( $want, $now ) ? null : [ 'desired' => $want ] + $item;
+		}
+		return $item;
+	}
+
 	public static function same( mixed $a, mixed $b ): bool {
 		if ( is_numeric( $a ) && is_numeric( $b ) ) {
 			return abs( (float) $a - (float) $b ) < 1e-9;

@@ -207,6 +207,15 @@ final class FleetService {
 		$skipped  = [];
 		$changes  = [];
 		foreach ( $drift as $item ) {
+			$safe = $remote ? FleetPolicy::remoteSafe( $item ) : $item;
+			if ( null === $safe ) {
+				$skipped[] = [
+					'key'    => $item['kind'] . ':' . $item['key'],
+					'reason' => __( 'Desde el hub solo se aplica lo que endurece la protección o no la toca; esto se aplica desde el admin.', 'imagina-turbo' ),
+				];
+				continue;
+			}
+			$item = $safe;
 			if ( 'module' === $item['kind'] ) {
 				$changes['modules'][ $item['key'] ] = $item['desired'];
 			} elseif ( 'tweak' === $item['kind'] ) {

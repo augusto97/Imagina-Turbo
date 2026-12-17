@@ -244,7 +244,7 @@ final class CacheController extends Controller {
 		if ( is_array( $server ) ) {
 			$address = is_string( $server['varnish_address'] ?? null ) ? trim( $server['varnish_address'] ) : '';
 			if ( '' !== $address && null === ServerCaches::address( $address ) ) {
-				return $this->error( 'itb_server_address', __( 'Dirección de Varnish no válida: una IP, opcionalmente con puerto (127.0.0.1:6081 o [::1]:6081).', 'imagina-turbo' ), 400 );
+				return $this->error( 'itb_server_address', __( 'Dirección de Varnish no válida: una IP de este servidor o de la red privada, opcionalmente con puerto (127.0.0.1:6081 o [::1]:6081).', 'imagina-turbo' ), 400 );
 			}
 			if ( 'direct' === ( $server['varnish'] ?? null ) && '' === $address ) {
 				return $this->error( 'itb_server_address', __( 'El modo directo necesita la dirección de Varnish.', 'imagina-turbo' ), 400 );

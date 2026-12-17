@@ -120,6 +120,55 @@ final class FleetTest extends TestCase {
 		$this->assertSame( 'moderate', $byKey['tweak:feeds']['risk'] );
 	}
 
+	public function test_hub_can_only_harden(): void {
+		$d = static fn( string $key, mixed $current, mixed $desired, string $kind = 'setting' ): array => [
+			'kind'    => $kind,
+			'key'     => $key,
+			'label'   => $key,
+			'current' => $current,
+			'desired' => $desired,
+			'risk'    => 'safe',
+		];
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'shield_login', true, false ) ), 'apagar el límite de intentos no' );
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'shield_xmlrpc', null, false ) ) );
+		$this->assertNotNull( FleetPolicy::remoteSafe( $d( 'shield_xmlrpc', false, true ) ), 'encender sí' );
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'shield_login_attempts', null, 30 ) ), 'subir el límite (por defecto 10) no' );
+		$this->assertNotNull( FleetPolicy::remoteSafe( $d( 'shield_login_attempts', 10, 5 ) ) );
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'shield_filter_limit', 3, 0 ) ), '0 apaga el límite' );
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'db_keep_revisions', 5, 1 ) ), 'la base de datos nunca desde el hub' );
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'shield', true, false, 'module' ) ) );
+		$this->assertNotNull( FleetPolicy::remoteSafe( $d( 'speculation', true, false, 'module' ) ), 'los demás módulos sí' );
+		$this->assertSame( 0.1, FleetPolicy::remoteSafe( $d( 'profiler_sample_rate', 0.01, 1.0 ) )['desired'] ?? null, 'muestreo con tope' );
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'rum_rate', 0.5, 0.9 ) ), 'ya por encima del tope: no sube más' );
+		$this->assertSame( 0.01, FleetPolicy::remoteSafe( $d( 'rum_rate', 0.5, 0.01 ) )['desired'] ?? null, 'bajar sí' );
+		$rules = FleetPolicy::remoteSafe(
+			$d(
+				'firewall_rules',
+				[
+					'a' => true,
+					'b' => false,
+				],
+				[
+					'a' => false,
+					'b' => true,
+					'c' => true,
+					'd' => false,
+				]
+			)
+		);
+		$this->assertSame(
+			[
+				'a' => true,
+				'b' => true,
+				'c' => true,
+			],
+			$rules['desired'] ?? null,
+			'enciende reglas, no apaga ninguna'
+		);
+		$this->assertNull( FleetPolicy::remoteSafe( $d( 'firewall_rules', [ 'a' => true ], [ 'a' => false ] ) ) );
+		$this->assertSame( 'prefetch', FleetPolicy::remoteSafe( $d( 'spec_mode', 'off', 'prefetch' ) )['desired'] ?? null, 'rendimiento, sin cambios' );
+	}
+
 	public function test_cloudflare_drift(): void {
 		$policy  = FleetPolicy::normalize( self::raw(), new ModuleCatalog() );
 		$changes = [

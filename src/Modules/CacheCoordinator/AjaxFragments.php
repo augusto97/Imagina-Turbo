@@ -36,7 +36,8 @@ final class AjaxFragments {
 
 	public const TTL = 21600;
 
-	public const MAX_BYTES = 1048576;
+	/** 256 KB desde 0.30.0 (antes 1 MB): con el tope de copias por hora, acota la memoria que un bucle anónimo puede ocupar. */
+	public const MAX_BYTES = 262144;
 
 	/** Acciones conocidas de solo render, por el tema o plugin que las define (verificadas en su JS). */
 	public const KNOWN = [
@@ -66,13 +67,27 @@ final class AjaxFragments {
 		if ( null === $key ) {
 			return;
 		}
-		$hit = wp_cache_get( $key, self::GROUP );
-		if ( is_array( $hit ) && is_string( $hit['b'] ?? null ) && '' !== $hit['b'] ) {
-			self::respond( $hit['b'], is_string( $hit['t'] ?? null ) ? $hit['t'] : 'application/json; charset=UTF-8' );
+		$hit  = wp_cache_get( $key, self::GROUP );
+		$body = is_array( $hit ) ? self::body( $hit ) : '';
+		if ( '' !== $body ) {
+			self::respond( $body, is_string( $hit['t'] ?? null ) ? $hit['t'] : 'application/json; charset=UTF-8' );
 		}
 		self::$key = $key;
 		ob_start();
 		add_action( 'shutdown', [ self::class, 'store' ], 0 );
+	}
+
+	/**
+	 * Cuerpo de una copia: comprimido (z, desde 0.30.0) o tal cual (b).
+	 *
+	 * @param array<mixed> $hit Copia guardada.
+	 */
+	private static function body( array $hit ): string {
+		if ( is_string( $hit['z'] ?? null ) && function_exists( 'gzuncompress' ) ) {
+			$body = gzuncompress( $hit['z'] );
+			return is_string( $body ) ? $body : '';
+		}
+		return is_string( $hit['b'] ?? null ) ? $hit['b'] : '';
 	}
 
 	public static function available(): bool {
@@ -193,12 +208,10 @@ final class AjaxFragments {
 		if ( ! str_contains( strtolower( $type ), 'json' ) || ! is_array( json_decode( $body, true ) ) || 1 === preg_match( '/nonce/i', $body ) || ! self::storeBudget() ) {
 			return;
 		}
+		$packed = function_exists( 'gzcompress' ) ? gzcompress( $body, 4 ) : false;
 		wp_cache_set(
 			self::$key,
-			[
-				'b' => $body,
-				't' => $type,
-			],
+			( is_string( $packed ) ? [ 'z' => $packed ] : [ 'b' => $body ] ) + [ 't' => $type ],
 			self::GROUP,
 			self::TTL
 		);

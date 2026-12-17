@@ -1,6 +1,7 @@
 <?php
 /**
- * WP_Error, WP_REST_Request y RouteException mínimos para probar Turnstile sin WordPress ni WooCommerce.
+ * WP_Error, WP_User, WP_REST_Request y RouteException mínimos para probar Turnstile y el límite de
+ * intentos sin WordPress ni WooCommerce.
  *
  * @package ImaginaTurbo
  */
@@ -15,10 +16,24 @@ namespace {
 			/** @var array<string, list<string>> */
 			public array $errors = [];
 
-			public function __construct( string $code = '', string $message = '' ) {
+			/** @var array<string, mixed> */
+			public array $error_data = [];
+
+			public function __construct( string $code = '', string $message = '', mixed $data = '' ) {
 				if ( '' !== $code ) {
 					$this->add( $code, $message );
+					if ( '' !== $data ) {
+						$this->error_data[ $code ] = $data;
+					}
 				}
+			}
+
+			public function get_error_code(): string {
+				return (string) array_key_first( $this->errors );
+			}
+
+			public function get_error_data( string $code = '' ): mixed {
+				return $this->error_data[ '' === $code ? $this->get_error_code() : $code ] ?? null;
 			}
 
 			public function add( string $code, string $message ): void {
@@ -38,6 +53,14 @@ namespace {
 				$code = '' === $code ? (string) array_key_first( $this->errors ) : $code;
 				return $this->errors[ $code ][0] ?? '';
 			}
+		}
+	}
+
+	if ( ! class_exists( 'WP_User', false ) ) {
+		// phpcs:ignore Generic.Files.OneObjectStructurePerFile.MultipleFound, Squiz.Classes.ValidClassName.NotCamelCaps
+		class WP_User {
+
+			public int $ID = 1;
 		}
 	}
 

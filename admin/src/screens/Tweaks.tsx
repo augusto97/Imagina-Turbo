@@ -53,7 +53,8 @@ export function Tweaks() {
 	);
 }
 
-const SHIELD: { id: 'static' | 'author' | 'xmlrpc' | 'rest_users' | 'heartbeat' | 'prefetch'; label: string; description: string }[] = [
+const SHIELD: { id: 'static' | 'author' | 'xmlrpc' | 'rest_users' | 'heartbeat' | 'prefetch' | 'login'; label: string; description: string }[] = [
+	{ id: 'login', label: __( 'Límite de intentos de inicio de sesión' ), description: __( 'Tras N intentos fallidos en 15 minutos (o 5×N en un día), la IP no puede iniciar sesión ni pedir contraseñas hasta que pase la ventana; ni siquiera se comprueba la contraseña. Los errores ya no dicen si el usuario existe. Cubre wp-login, WooCommerce y XML-RPC.' ) },
 	{ id: 'static', label: __( '404 baratos para assets' ), description: __( 'Una imagen, CSS o JS que no existe responde 404 antes de cargar plugins y tema, cacheable 10 minutos.' ) },
 	{ id: 'author', label: __( 'Bloquear ?author=N' ), description: __( 'Evita que se descubran los nombres de usuario. Con sesión iniciada no se toca.' ) },
 	{ id: 'xmlrpc', label: __( 'Bloquear XML-RPC' ), description: __( 'Vía clásica de fuerza bruta y pingbacks masivos.' ) },
@@ -68,7 +69,7 @@ function ShieldCard( { status }: { status: ShieldStatus } ) {
 	useEffect( () => setValues( status.settings ), [ status ] );
 	const save = useAction( () => api<ShieldStatus>( 'shield/settings', 'PUT', values ) );
 	const test = useAction( () => api<Record<string, ShieldTestCase>>( 'shield/test', 'POST' ) );
-	const num = ( key: 'heartbeat_admin' | 'heartbeat_editor' | 'filter_limit', value: string ) => setValues( { ...values, [ key ]: Number.parseInt( value, 10 ) || 0 } );
+	const num = ( key: 'heartbeat_admin' | 'heartbeat_editor' | 'filter_limit' | 'login_attempts', value: string ) => setValues( { ...values, [ key ]: Number.parseInt( value, 10 ) || 0 } );
 	return (
 		<Card>
 			<CardHeader>
@@ -79,18 +80,20 @@ function ShieldCard( { status }: { status: ShieldStatus } ) {
 				{ ! status.enabled && <Notice level="info">{ __( 'El módulo Escudo está apagado (Panel).' ) }</Notice> }
 				{ SHIELD.map( ( s ) => {
 					const required = ( s.id === 'xmlrpc' || s.id === 'rest_users' ) && status.required[ s.id ];
+					const loginBy = s.id === 'login' && status.login_by ? status.login_by : '';
 					return (
 						<label key={ s.id } className="itb:flex itb:items-center itb:justify-between itb:gap-3">
 							<span>
 								<span className="itb:font-medium">{ s.label }</span>
 								<span className="itb:block itb:text-xs itb:text-zinc-500">{ s.description }</span>
 								{ required && <span className="itb:block itb:text-xs itb:text-amber-700">{ __( 'Un plugin activo lo necesita (p. ej. Jetpack o la app móvil): queda abierto aunque esté marcado.' ) }</span> }
+								{ loginBy && <span className="itb:block itb:text-xs itb:text-amber-700">{ __( 'Ya lo hace %s: el nuestro queda en pausa para no duplicar bloqueos.' ).replace( '%s', loginBy ) }</span> }
 							</span>
 							<Switch checked={ values[ s.id ] } onCheckedChange={ ( v ) => setValues( { ...values, [ s.id ]: v } ) } aria-label={ s.label } />
 						</label>
 					);
 				} ) }
-				<div className="itb:grid itb:gap-3 itb:sm:grid-cols-3">
+				<div className="itb:grid itb:gap-3 itb:sm:grid-cols-2">
 					<label className="itb:flex itb:flex-col itb:gap-1">
 						<span className="itb:text-xs itb:font-medium">{ __( 'Heartbeat admin (s)' ) }</span>
 						<Input type="number" min={ 15 } max={ 120 } value={ values.heartbeat_admin } onChange={ ( e ) => num( 'heartbeat_admin', e.target.value ) } />
@@ -100,11 +103,15 @@ function ShieldCard( { status }: { status: ShieldStatus } ) {
 						<Input type="number" min={ 15 } max={ 120 } value={ values.heartbeat_editor } onChange={ ( e ) => num( 'heartbeat_editor', e.target.value ) } />
 					</label>
 					<label className="itb:flex itb:flex-col itb:gap-1">
+						<span className="itb:text-xs itb:font-medium">{ __( 'Intentos de inicio de sesión (N)' ) }</span>
+						<Input type="number" min={ 3 } max={ 50 } value={ values.login_attempts } onChange={ ( e ) => num( 'login_attempts', e.target.value ) } />
+					</label>
+					<label className="itb:flex itb:flex-col itb:gap-1">
 						<span className="itb:text-xs itb:font-medium">{ __( 'Filtros de Woo para noindex' ) }</span>
 						<Input type="number" min={ 0 } max={ 20 } value={ values.filter_limit } onChange={ ( e ) => num( 'filter_limit', e.target.value ) } />
 					</label>
 				</div>
-				<p className="itb:m-0 itb:text-xs itb:text-zinc-500">{ __( 'Con más de N parámetros de filtro (filter_*, min_price…), la página lleva X-Robots-Tag: noindex, nofollow y los buscadores dejan de recorrer combinaciones infinitas. 0 = desactivado.' ) }</p>
+				<p className="itb:m-0 itb:text-xs itb:text-zinc-500">{ __( 'Filtros de Woo: con más de N parámetros de filtro (filter_*, min_price…), la página lleva X-Robots-Tag: noindex, nofollow y los buscadores dejan de recorrer combinaciones infinitas. 0 = desactivado.' ) }</p>
 				<FacetsSection status={ status } values={ values } setValues={ setValues } />
 				<div className="itb:flex itb:flex-wrap itb:gap-2">
 					<Button size="sm" disabled={ save.isPending } onClick={ () => save.mutate( undefined, { onSuccess: ( s ) => client.setQueryData( [ 'shield' ], s ) } ) }>

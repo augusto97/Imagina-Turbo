@@ -310,10 +310,11 @@ final class FirewallController extends Controller {
 		$response = wp_remote_get(
 			add_query_arg( 'itb_fw_check', (string) wp_rand(), $url ),
 			[
-				'timeout'     => 15,
-				'redirection' => 3,
-				'user-agent'  => Warmer::USER_AGENT,
-				'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+				'timeout'            => 15,
+				'redirection'        => 3,
+				'reject_unsafe_urls' => true,
+				'user-agent'         => Warmer::USER_AGENT,
+				'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
 			]
 		);
 		return is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );

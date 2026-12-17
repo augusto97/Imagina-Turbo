@@ -295,7 +295,9 @@ final class FragmentCache {
 				$vary[ $cookie ] = sanitize_text_field( wp_unslash( $_COOKIE[ $cookie ] ) );
 			}
 		}
-		$uri = self::keyUri( isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '', $this->ignore ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- solo forma parte de un hash.
+		// En un 404 la URL no cuenta (0.30.0): ningún elemento del menú es el actual, y cada URL inventada
+		// creaba una copia nueva.
+		$uri = function_exists( 'is_404' ) && is_404() ? '/404' : self::keyUri( isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '', $this->ignore ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- solo forma parte de un hash.
 		return 'm' . md5(
 			(string) wp_json_encode(
 				[

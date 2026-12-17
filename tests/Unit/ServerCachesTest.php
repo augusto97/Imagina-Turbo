@@ -118,6 +118,25 @@ final class ServerCachesTest extends TestCase {
 		}
 	}
 
+	public function test_address_only_on_this_server_or_private_network(): void {
+		$options = [];
+		Functions\when( 'get_option' )->alias( static fn( string $name, $default = false ) => $options[ $name ] ?? $default );
+		$this->assertSame( '10.0.0.5:6081', ServerCaches::address( '10.0.0.5:6081' ) );
+		$this->assertSame( '[fd00::5]', ServerCaches::address( '[fd00::5]' ) );
+		$this->assertNull( ServerCaches::address( '8.8.8.8' ), 'una IP pública ajena no' );
+		$this->assertNull( ServerCaches::address( '[2606:4700::1]:80' ) );
+
+		$_SERVER['SERVER_ADDR'] = '8.8.4.4';
+		try {
+			$this->assertSame( '8.8.4.4:6081', ServerCaches::address( '8.8.4.4:6081' ), 'la IP pública del propio servidor sí' );
+			$this->assertNull( ServerCaches::address( '8.8.8.8' ) );
+		} finally {
+			unset( $_SERVER['SERVER_ADDR'] );
+		}
+		Functions\when( 'get_option' )->justReturn( [ 'server_ip' => '8.8.8.8' ] );
+		$this->assertSame( '8.8.8.8', ServerCaches::address( '8.8.8.8' ), 'ni la que vio la prueba de conexión' );
+	}
+
 	public function test_settings_and_resolve(): void {
 		$this->assertSame(
 			[

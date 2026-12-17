@@ -40,6 +40,8 @@ declare(strict_types=1);
 
 namespace ImaginaTurbo\Modules\CacheCoordinator;
 
+use ImaginaTurbo\Core\Environment\HostingProfile;
+
 /**
  * Coordinación con Varnish y nginx.
  *
@@ -294,6 +296,8 @@ final class ServerCaches {
 
 	/**
 	 * Dirección de Varnish: IP (v4 o v6) con puerto opcional; nada de nombres, esquemas ni rutas.
+	 * Solo de este servidor o de la red privada: Varnish escucha al lado de WordPress, y una IP pública
+	 * ajena convertiría la purga en una petición del servidor hacia fuera.
 	 */
 	public static function address( string $value ): ?string {
 		$value = trim( $value );
@@ -309,11 +313,32 @@ final class ServerCaches {
 			return null;
 		}
 		$flag = $v6 ? FILTER_FLAG_IPV6 : FILTER_FLAG_IPV4;
-		if ( false === filter_var( $ip, FILTER_VALIDATE_IP, $flag ) || ( '' !== $port && ( (int) $port < 1 || (int) $port > 65535 ) ) ) {
+		if ( false === filter_var( $ip, FILTER_VALIDATE_IP, $flag ) || ( '' !== $port && ( (int) $port < 1 || (int) $port > 65535 ) ) || ! self::local( $ip ) ) {
 			return null;
 		}
 		$host = $v6 ? '[' . strtolower( (string) inet_ntop( (string) inet_pton( $ip ) ) ) . ']' : $ip;
 		return '' === $port ? $host : $host . ':' . (int) $port;
+	}
+
+	/**
+	 * IP privada, reservada (loopback incluida) o de este mismo servidor.
+	 */
+	public static function local( string $ip ): bool {
+		if ( false === filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
+			return true;
+		}
+		$own = [ is_string( $_SERVER['SERVER_ADDR'] ?? null ) ? $_SERVER['SERVER_ADDR'] : '' ];
+		if ( function_exists( 'get_option' ) ) {
+			$report = get_option( HostingProfile::LOOPBACK_OPTION, [] );
+			$own[]  = is_array( $report ) && is_string( $report['server_ip'] ?? null ) ? $report['server_ip'] : '';
+		}
+		$packed = inet_pton( $ip );
+		foreach ( $own as $candidate ) {
+			if ( '' !== $candidate && false !== $packed && @inet_pton( $candidate ) === $packed ) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Valor del entorno; uno inválido solo no coincide.
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -391,10 +416,11 @@ final class ServerCaches {
 		$response = wp_remote_get(
 			(string) home_url( '/' ),
 			[
-				'timeout'     => 10,
-				'redirection' => 2,
-				'user-agent'  => Warmer::USER_AGENT,
-				'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+				'timeout'            => 10,
+				'redirection'        => 2,
+				'reject_unsafe_urls' => true,
+				'user-agent'         => Warmer::USER_AGENT,
+				'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
 			]
 		);
 		$out      = [

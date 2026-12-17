@@ -81,7 +81,7 @@ final class OAuthServer {
 			header( "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" );
 			header( 'Referrer-Policy: no-referrer' );
 		}
-		if ( ! Connector::budget( 'authorize|' . RumCollector::clientIp( $_SERVER ), 30, 60 ) ) {
+		if ( ! self::allow( 'authorize', RumCollector::clientIp( $_SERVER ), 30 ) ) {
 			self::page( __( 'Demasiados intentos', 'imagina-turbo' ), '<p>' . esc_html__( 'Espera un minuto y vuelve a intentarlo.', 'imagina-turbo' ) . '</p>', 429 );
 		}
 		$p = self::params( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- parámetros de OAuth; el POST verifica su nonce.
@@ -90,10 +90,15 @@ final class OAuthServer {
 		if ( [] !== $problems ) {
 			self::page( __( 'El conector no está listo', 'imagina-turbo' ), '<p>' . implode( '</p><p>', array_map( 'esc_html', $problems ) ) . '</p>', 503 );
 		}
-		// Primero la sesión: un visitante anónimo no hace que el sitio pida documentos a ningún lado.
+		// Primero la sesión: un visitante anónimo no hace que el sitio pida documentos a ningún lado. Solo
+		// se le manda al login si es el de siempre (0.30.0): con un plugin que lo oculta (WPS Hide Login),
+		// la redirección le revelaba a cualquiera la dirección secreta.
 		if ( ! is_user_logged_in() ) {
-			wp_safe_redirect( wp_login_url( self::selfUrl( $p ) ) );
-			exit;
+			if ( self::standardLogin( wp_login_url() ) ) {
+				wp_safe_redirect( wp_login_url( self::selfUrl( $p ) ) );
+				exit;
+			}
+			self::page( __( 'Inicia sesión primero', 'imagina-turbo' ), '<p>' . esc_html__( 'Entra al escritorio de WordPress con tu cuenta de administrador y vuelve a conectar desde Claude.', 'imagina-turbo' ) . '</p>', 401 );
 		}
 		$user = get_current_user_id();
 		if ( ! Connector::userCan( $user ) ) {
@@ -337,7 +342,15 @@ final class OAuthServer {
 	 * Límite por IP y minuto (transient; con caché de objetos, en memoria).
 	 */
 	public static function allow( string $kind, string $ip, int $max ): bool {
-		return Connector::budget( $kind . '|' . Connector::ipKey( $ip ), $max, 60 );
+		return Connector::anonBudget( $kind . '|' . Connector::ipKey( $ip ), $max, 60 );
+	}
+
+	/**
+	 * El login es el de WordPress (wp-login.php sin parámetros), no uno oculto o personalizado.
+	 */
+	public static function standardLogin( string $url ): bool {
+		$path = (string) wp_parse_url( $url, PHP_URL_PATH );
+		return str_ends_with( $path, '/wp-login.php' ) && '' === (string) wp_parse_url( $url, PHP_URL_QUERY );
 	}
 
 	/**
@@ -418,6 +431,7 @@ final class OAuthServer {
 			printf( esc_html__( 'Cliente: %1$s · vuelve a %2$s · como %3$s', 'imagina-turbo' ), esc_html( $client['client_name'] ), esc_html( $backHost ), esc_html( $user->user_login ) );
 			?>
 		</p>
+		<p class="warn"><?php esc_html_e( 'Acepta solo si acabas de pedir esta conexión desde Claude. Si llegaste aquí por un enlace que te mandó otra persona, cancela.', 'imagina-turbo' ); ?></p>
 		<?php if ( $loopback ) : ?>
 			<p class="warn"><?php esc_html_e( 'La conexión vuelve a un programa en tu computador (Claude Code). Acepta solo si lo acabas de iniciar tú.', 'imagina-turbo' ); ?></p>
 		<?php endif; ?>

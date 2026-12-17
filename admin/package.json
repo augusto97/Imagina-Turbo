@@ -1,7 +1,7 @@
 {
   "name": "imagina-turbo-admin",
   "private": true,
-  "version": "0.29.0",
+  "version": "0.30.0",
   "type": "module",
   "description": "Admin de Imagina Turbo (React + Vite).",
   "license": "GPL-2.0-or-later",
@@ -37,6 +37,6 @@
     "@vitejs/plugin-react": "^5.2.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~5.9.3",
-    "vite": "^7.3.7"
+    "vite": "^7.3.8"
   }
 }

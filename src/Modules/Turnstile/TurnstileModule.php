@@ -79,6 +79,9 @@ final class TurnstileModule implements ModuleInterface {
 		$forms           = $c['forms'];
 		if ( $forms['login'] ) {
 			add_action( 'login_form', [ self::class, 'loginWidget' ] );
+			// 0.30.0: antes de comprobar la contraseña (sin token no se calcula el hash) y, de respaldo,
+			// al final para los usuarios que no existen.
+			add_filter( 'wp_authenticate_user', [ self::class, 'checkCoreLoginUser' ], 2, 1 );
 			add_filter( 'authenticate', [ self::class, 'checkCoreLogin' ], 100, 1 );
 			add_action( 'woocommerce_login_form', [ self::class, 'loginWidget' ] );
 			add_filter( 'woocommerce_process_login_errors', [ self::class, 'checkWooErrors' ], 10, 1 );
@@ -182,6 +185,16 @@ final class TurnstileModule implements ModuleInterface {
 	}
 
 	/**
+	 * Antes del hash de la contraseña: un bot sin token no cuesta CPU.
+	 *
+	 * @param mixed $user Usuario o error.
+	 * @return mixed
+	 */
+	public static function checkCoreLoginUser( mixed $user ): mixed {
+		return $user instanceof \WP_User ? self::checkCoreLogin( $user ) : $user;
+	}
+
+	/**
 	 * @param mixed $errors Errores del registro de wp-login.php.
 	 * @return mixed
 	 */
@@ -214,6 +227,11 @@ final class TurnstileModule implements ModuleInterface {
 	 * @param mixed $errors Errores.
 	 */
 	public static function checkLostPassword( mixed $errors ): void {
+		// 0.30.0: un administrador que envía el enlace desde Usuarios no pasa por el formulario (antes
+		// fallaba por no traer token).
+		if ( is_user_logged_in() && current_user_can( 'edit_users' ) ) {
+			return;
+		}
 		if ( $errors instanceof \WP_Error ) {
 			self::addError( $errors, self::check( 'lostpassword' ) );
 		}
@@ -295,7 +313,8 @@ final class TurnstileModule implements ModuleInterface {
 		if ( null === $container ) {
 			return null;
 		}
-		$result                 = $container->get( Turnstile::class )->verify( $token, $form, RumCollector::clientIp( $_SERVER ) );
+		$host                   = isset( $_SERVER['HTTP_HOST'] ) && is_string( $_SERVER['HTTP_HOST'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_HOST'] ) ) : '';
+		$result                 = $container->get( Turnstile::class )->verify( $token, $form, RumCollector::clientIp( $_SERVER ), $host );
 		self::$checked[ $form ] = $result['ok'] ? null : Turnstile::message( $result['code'] );
 		return self::$checked[ $form ];
 	}

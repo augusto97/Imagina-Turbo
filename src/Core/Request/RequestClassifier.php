@@ -83,7 +83,7 @@ final class RequestClassifier {
 		return $this->classify(
 			$_SERVER, // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- solo se leen cadenas, se normalizan abajo.
 			$_GET,    // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- clasificación, sin efectos.
-			$_POST,   // phpcs:ignore WordPress.Security.NonceVerification.Missing -- solo se lee 'action'.
+			$_POST,   // phpcs:ignore WordPress.Security.NonceVerification.Missing -- solo se leen 'action' y 'rest_route'.
 			[
 				'cli'    => self::constant( 'WP_CLI' ),
 				'cron'   => function_exists( 'wp_doing_cron' ) ? wp_doing_cron() : self::constant( 'DOING_CRON' ),
@@ -106,7 +106,7 @@ final class RequestClassifier {
 	 *
 	 * @param array<mixed>        $server Equivalente a $_SERVER.
 	 * @param array<mixed>        $get    Equivalente a $_GET.
-	 * @param array<mixed>        $post   Equivalente a $_POST (solo se usa 'action').
+	 * @param array<mixed>        $post   Equivalente a $_POST (solo se usan 'action' y 'rest_route').
 	 * @param array<string, bool> $flags  cli, cron, xmlrpc, ajax, admin.
 	 */
 	public function classify( array $server, array $get, array $post, array $flags = [] ): RequestContext {
@@ -138,11 +138,14 @@ final class RequestClassifier {
 		// Un ?wc-ajax= añadido a otra ruta (/mi-cuenta/?wc-ajax=…, /wp-json/…?wc-ajax=…) no la convierte en
 		// WcAjax (0.21.2): si no, cualquiera elegía qué reglas de carga condicional se aplican a un login o
 		// a la REST, y el escudo no veía /wp/v2/users.
-		if ( isset( $get['wc-ajax'] ) && is_string( $get['wc-ajax'] ) && '' !== $get['wc-ajax'] && $this->isRoot( $homeRel ) ) {
+		// La REST va antes que ?wc-ajax= (0.30.0): WordPress sirve rest_route en parse_request, antes de
+		// que WooCommerce atienda wc-ajax, así que /?wc-ajax=x&rest_route=/wc/store/… era la Store API con
+		// las reglas de carga condicional de wc-ajax. rest_route también llega por POST (WordPress toma los
+		// query vars públicos de $_POST antes que de $_GET).
+		$restRoute = $this->restRoute( $homeRel, $get, $post );
+		if ( null === $restRoute && isset( $get['wc-ajax'] ) && is_string( $get['wc-ajax'] ) && '' !== $get['wc-ajax'] && $this->isRoot( $homeRel ) ) {
 			return new RequestContext( RequestType::WcAjax, self::endpoint( $get['wc-ajax'] ), $homeRel, $method );
 		}
-
-		$restRoute = $this->restRoute( $homeRel, $get );
 		if ( null !== $restRoute ) {
 			$namespace = self::restNamespace( $restRoute );
 			// La Store API sin versión (/wc/store/…) sigue registrada en WooCommerce: también es Store API.
@@ -199,13 +202,20 @@ final class RequestClassifier {
 	/**
 	 * Ruta REST (sin prefijo) si el request va a la API REST; null si no.
 	 *
-	 * @param array<mixed> $get Query string.
+	 * @param array<mixed> $get  Query string.
+	 * @param array<mixed> $post Cuerpo del formulario.
 	 */
-	private function restRoute( string $homeRel, array $get ): ?string {
-		if ( isset( $get['rest_route'] ) && is_string( $get['rest_route'] ) ) {
-			return self::normalizePath( $get['rest_route'] );
+	private function restRoute( string $homeRel, array $get, array $post = [] ): ?string {
+		foreach ( [ $post, $get ] as $source ) {
+			if ( isset( $source['rest_route'] ) && is_string( $source['rest_route'] ) ) {
+				return self::normalizePath( $source['rest_route'] );
+			}
 		}
 
+		// Enlaces permanentes con index.php (/index.php/wp-json/…): WordPress quita el index.php.
+		if ( str_starts_with( $homeRel, '/index.php/' ) ) {
+			$homeRel = substr( $homeRel, 10 );
+		}
 		$prefix = '/' . $this->restPrefix;
 		$route  = self::stripPrefix( $homeRel, $prefix );
 		if ( null !== $route ) {

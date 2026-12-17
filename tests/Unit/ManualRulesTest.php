@@ -190,7 +190,7 @@ final class ManualRulesTest extends TestCase {
 		$rule   = array_values( array_filter( $listed->rules(), static fn( array $r ): bool => 'itb-k7-fw-countries' === $r['rule']->ref ) )[0];
 		$this->assertSame( Phases::WAF, $rule['rule']->phase );
 		$this->assertSame( 'managed_challenge', $rule['rule']->action, 'países: desafío por defecto' );
-		$this->assertStringContainsString( '(ip.src.country in {"CN" "RU"} and not cf.client.bot)', $rule['rule']->expression );
+		$this->assertStringContainsString( '(ip.src.country in {"CN" "RU"} and not (cf.client.bot or http.request.uri.path eq "/wp-cron.php"))', $rule['rule']->expression );
 		$this->assertBalanced( $rule['rule']->expression );
 		$this->assertSame( '', $rule['blocked'] );
 
@@ -207,10 +207,13 @@ final class ManualRulesTest extends TestCase {
 				'countries'    => [ 'CO' ],
 				'country_mode' => 'others',
 				'actions'      => [ 'countries' => 'block' ],
-			]
+			],
+			[ '203.0.113.9', '10.0.0.2', 'nada' ]
 		);
 		$expr   = $others->countriesExpression();
-		$this->assertStringContainsString( '(not ip.src.country in {"CO"} and not cf.client.bot)', $expr );
+		// 0.30.0: el cron y la IP pública del servidor siempre pasan (las privadas no hacen falta).
+		$this->assertStringContainsString( '(not ip.src.country in {"CO"} and not (cf.client.bot or http.request.uri.path eq "/wp-cron.php" or ip.src in {203.0.113.9}))', $expr );
+		$this->assertBalanced( $expr );
 		$this->assertSame( 'block', $others->action( 'itb-k7-fw-countries', 'countries' ) );
 
 		$none  = new FirewallTemplates( self::site(), self::limits( 'free' ), [ 'countries' => true ], false, [], null, true, false, [] );

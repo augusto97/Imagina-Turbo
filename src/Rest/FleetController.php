@@ -16,16 +16,15 @@ use ImaginaTurbo\Core\Installer;
 use ImaginaTurbo\Fleet\FleetService;
 use ImaginaTurbo\Hub\HubClient;
 use ImaginaTurbo\Modules\Rum\RumCollector;
+use ImaginaTurbo\Support\Throttle;
 
 /**
  * Plantilla de flota en el admin y lotes del hub.
  */
 final class FleetController extends Controller {
 
-	/** Peticiones del hub (válidas o no) por hora. */
+	/** Firmas no válidas por IP y hora antes de responder 429. */
 	public const REMOTE_LIMIT = 60;
-
-	private const RATE_TRANSIENT = 'itb_fleet_remote_rate';
 
 	public function registerRoutes(): void {
 		$this->route( '/fleet/status', \WP_REST_Server::READABLE, fn(): \WP_REST_Response => $this->ok( $this->status() ) );
@@ -146,10 +145,16 @@ final class FleetController extends Controller {
 	 * Permiso del endpoint del hub: límite de tasa y firma.
 	 */
 	public function remoteAllowed( \WP_REST_Request $request ): bool|\WP_Error {
-		// Primero la firma; el límite cuenta solo los fallos y por IP (0.21.2). Antes contaba cualquier
-		// petición en un solo contador del sitio: 60 POST anónimos por hora dejaban fuera al hub.
-		$failKey = self::RATE_TRANSIENT . '_' . md5( RumCollector::clientIp( $_SERVER ) );
-		$fails   = (int) get_transient( $failKey );
+		$hub = $this->container->get( HubClient::class );
+		// Sin registro en el hub no hay firma posible: se responde como una ruta que no existe, sin
+		// escribir nada (0.30.0).
+		if ( ! $hub->isRegistered() ) {
+			return new \WP_Error( 'rest_no_route', __( 'No se encontró ninguna ruta que coincida con la URL y el método de la petición.', 'imagina-turbo' ), [ 'status' => 404 ] );
+		}
+		// Primero la firma; el límite cuenta solo los fallos y por IP (0.21.2), sin escribir en la base
+		// de datos (0.30.0): antes cada fallo anónimo era un transient.
+		$ip    = RumCollector::ipBucket( RumCollector::clientIp( $_SERVER ) );
+		$fails = Throttle::count( 'fleet', $ip, [ HOUR_IN_SECONDS ] )[ HOUR_IN_SECONDS ] ?? 0;
 		if ( $fails >= self::REMOTE_LIMIT ) {
 			return new \WP_Error( 'itb_rate', __( 'Demasiadas peticiones.', 'imagina-turbo' ), [ 'status' => 429 ] );
 		}
@@ -159,11 +164,10 @@ final class FleetController extends Controller {
 			$headers[ $name ] = (string) $request->get_header( $name );
 		}
 		$path   = (string) wp_parse_url( isset( $_SERVER['REQUEST_URI'] ) ? sanitize_url( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '', PHP_URL_PATH );
-		$reason = $this->container->get( HubClient::class )->verifyIncoming( 'POST', $path, $request->get_body(), $headers );
+		$reason = $hub->verifyIncoming( 'POST', $path, $request->get_body(), $headers );
 		if ( null !== $reason ) {
-			set_transient( $failKey, $fails + 1, HOUR_IN_SECONDS );
 			// Un aviso por IP y hora, no uno por petición.
-			if ( 0 === $fails ) {
+			if ( 1 === ( Throttle::add( 'fleet', $ip, [ HOUR_IN_SECONDS ] )[ HOUR_IN_SECONDS ] ?? 0 ) ) {
 				$this->container->get( EventLog::class )->warning( 'fleet', 'remote_rejected', __( 'Petición de flota rechazada.', 'imagina-turbo' ), [ 'reason' => $reason ] );
 			}
 			return new \WP_Error( 'itb_signature', __( 'Firma no válida.', 'imagina-turbo' ), [ 'status' => 401 ] );

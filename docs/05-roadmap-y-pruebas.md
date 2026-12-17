@@ -928,3 +928,32 @@ Segunda parte de la revisión de novedades (Chrome, WooCommerce 11.4, Super Page
 - [ ] Activar el modo desarrollo desde la tarjeta y comprobar `cf-cache-status: DYNAMIC`; apagarlo y ver de nuevo HIT.
 - [ ] Con «Solo protección»: tras la purga, la portada sale sin `itb-rum-loader`, sin reglas de speculation propias y sin scripts retrasados; el escudo sigue bloqueando `/?author=1`. Al apagarlo, todo vuelve.
 - [ ] En imaginalaweb.com (Super Page Cache Pro): editar una entrada purga sus etiquetas en Cloudflare (registro de Super Page Cache).
+
+## Versión 0.30.0 (auditoría de seguridad: fuerza bruta, bots y ataques de denegación)
+
+Revisión completa de seguridad en cinco frentes (escudo y loader, firewall en Cloudflare y en el servidor, Turnstile, conector de Claude y rutas del admin y la flota) más las dependencias del admin. Ninguna corrección cambia lo que ve un visitante normal. docs/01 (escrituras en el frontend y modo seguro), docs/02 (secciones 5, 6, 17 y 18), docs/03 (sección 6) y docs/04.
+
+- **Límite de intentos de inicio de sesión** (Escudo, activo por defecto): N fallos en 15 minutos o 5×N en un día por IP (IPv6 por /64) cierran el login, la recuperación de contraseña y las contraseñas de aplicación de esa IP; ni se comprueba la contraseña. Sin escrituras en la base de datos, nunca por usuario, en pausa si otro plugin ya lo hace. Los errores de login dejan de decir si el usuario existe.
+- **XML-RPC abierto sin pingbacks**; enumeración de usuarios cerrada también con la sesión validada (`?author=` por POST, `/wp/v2/users` por `_embed`, `rest_route` o `/index.php/wp-json`, sitemap de autores); la guardia temprana sigue en modo seguro.
+- **Firewall en Cloudflare**: exención de webhooks sin atajos (`?wc-api=` solo en la portada; rutas sin `..` ni `%`), host con y sin `www.`, más variantes de inyección SQL, PHP en uploads con cualquier extensión ejecutable, países sin bloquear el cron ni al propio servidor, límite de peticiones con las variantes de las rutas y `rest_route`. URL del token sin «todas las zonas».
+- **`.htaccess`**: ruta real de la instalación en las excepciones, las mismas variantes de SQL y de PHP en uploads; aviso y botón «Actualizar las reglas» cuando las escritas son de una versión anterior.
+- **Origen**: una `CF-Ray` inventada ya no hace pasar una petición directa por Cloudflare.
+- **Turnstile**: antes de comprobar la contraseña, tokens reutilizados solo desde la misma IP, `hostname` del token comparado con el del sitio, el admin que envía «restablecer contraseña» no lo necesita.
+- **Carga condicional**: nunca con parámetros que WooCommerce atiende en cualquier ruta (`wc-api`, `add-to-cart`, `pay_for_order`…); una regla con un fatal pendiente deja de aplicarse en el acto; `rest_route` (también por POST) manda sobre `?wc-ajax=`; más plugins de seguridad que nunca se ocultan.
+- **Modo seguro**: el agotamiento de memoria o tiempo no cuenta y el patrón del símbolo que falta va anclado (un query con ese texto ya no lo dispara).
+- **RUM y fragmentos**: límite por IP (IPv6 por /64) antes del global, así un solo cliente no se come el cupo de todos; copias de fragmentos AJAX comprimidas y de como mucho 256 KB; un 404 ya no crea una copia de la cabecera por URL inventada.
+- **Conector de Claude**: límites anónimos sin escribir en la base de datos, el login oculto ya no se revela en `/authorize`, aviso contra el phishing de consentimiento y límites en las lecturas caras.
+- **Peticiones del servidor**: la dirección de Varnish solo puede ser de este servidor o de la red privada, y las comprobaciones que siguen enlaces del HTML o de los sitemaps (assets, recalentado, auditoría de caché, prueba del firewall, detección de Varnish) usan `reject_unsafe_urls`: nunca piden una dirección interna ni un puerto raro, tampoco tras una redirección. Los sitemaps hijos de otro dominio no se piden.
+- **Flota**: `/fleet/remote` responde 404 sin registro en el hub y cuenta los fallos sin transients; una plantilla aplicada desde el hub solo puede endurecer la protección (nunca apaga escudo, firewall, Turnstile ni sus interruptores, no sube límites, no toca la base de datos, muestreos con tope).
+- **Dependencias del admin**: Vite 7.3.8 (`npm audit` sin avisos).
+
+**Criterios de aceptación**:
+
+- [x] 448 pruebas unitarias (20 nuevas: contadores por ventanas con su caducidad y el tope de claves, límite de intentos con sus dos ventanas, un solo aviso en el registro, errores genéricos, recuperar contraseña y sesión de admin, peticiones que cargan el límite, pingbacks, otros limitadores, Turnstile con el `hostname`, la IP y antes del hash, variantes del `.htaccess` y del edge, `CF-Ray` inventada, rutas de la REST por POST y con `index.php`, parámetros con efectos, IP de Varnish, plantillas del hub que solo endurecen, login oculto en el conector), PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,031 ms).
+- [x] Interfaz con la REST simulada en Chromium: 9 comprobaciones (límite de intentos y su campo en Ajustes rápidos, envío de `login` y `login_attempts`, aviso con otro limitador activo, aviso de reglas del `.htaccess` antiguas, «Actualizar las reglas» y su envío, sin errores de JavaScript).
+- [ ] En un sitio real: 11 intentos fallidos en wp-login.php desde una IP → el 11.º dice que hay que esperar y el registro muestra `login_locked`; desde otra IP se entra normal. Con Wordfence activo, Ajustes rápidos dice «Ya lo hace Wordfence».
+- [ ] `curl -X POST -d 'author=1' https://sitio/` y `curl 'https://sitio/?rest_route=/wp/v2/users'` sin sesión → 404 / 401; con sesión de administrador, normales.
+- [ ] Cloudflare → Plan muestra las reglas del firewall como cambio pendiente; aplicarlas y comprobar que `https://www.sitio/?x=union%20all%20select` responde 403 (desafío o bloqueo) y que un webhook de la pasarela sigue entrando.
+- [ ] En un sitio Apache con las reglas del `.htaccess`: aparece el aviso de reglas antiguas, «Actualizar las reglas» las reescribe y la autoprueba pasa.
+- [ ] Turnstile en el login: entrar normal; un token copiado a otra máquina se rechaza.
+- [ ] Hub: una plantilla que apaga `shield_login` aplicada desde el hub queda en `skipped`; aplicada desde el admin, sí se aplica.

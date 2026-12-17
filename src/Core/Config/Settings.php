@@ -63,6 +63,8 @@ final class Settings {
 			'shield_rest_users'        => true,
 			'shield_heartbeat'         => true,
 			'shield_prefetch'          => true,
+			'shield_login'             => true,
+			'shield_login_attempts'    => 10,
 			'shield_heartbeat_admin'   => 60,
 			'shield_heartbeat_editor'  => 15,
 			'shield_filter_limit'      => 3,
@@ -343,6 +345,7 @@ final class Settings {
 			'shield_heartbeat_admin'  => [ 15, 120 ],
 			'shield_heartbeat_editor' => [ 15, 120 ],
 			'shield_filter_limit'     => [ 0, 20 ],
+			'shield_login_attempts'   => [ 3, 50 ],
 			'tweak_revisions'         => [ 0, 100 ],
 			'tweak_autosave'          => [ 30, DAY_IN_SECONDS ],
 			'db_keep_revisions'       => [ 1, 100 ],
@@ -364,7 +367,7 @@ final class Settings {
 				$out[ $key ] = $map;
 			}
 		}
-		foreach ( [ 'cache_nonce_refresh', 'cache_warm', 'woo_recently_viewed', 'shield_static', 'shield_author', 'shield_xmlrpc', 'shield_rest_users', 'shield_heartbeat', 'shield_prefetch', 'shield_facets', 'shield_facets_views', 'shield_facets_robots', 'shield_facets_empty404', 'firewall_ratelimit', 'spec_predictive', 'spec_fallback', 'view_transitions', 'hints_lcp', 'hints_fonts', 'hints_facades', 'fleet_remote', 'ai_write', 'lazy_elements', 'cache_fragments', 'cache_edge_variants' ] as $key ) {
+		foreach ( [ 'cache_nonce_refresh', 'cache_warm', 'woo_recently_viewed', 'shield_static', 'shield_author', 'shield_xmlrpc', 'shield_rest_users', 'shield_heartbeat', 'shield_prefetch', 'shield_login', 'shield_facets', 'shield_facets_views', 'shield_facets_robots', 'shield_facets_empty404', 'firewall_ratelimit', 'spec_predictive', 'spec_fallback', 'view_transitions', 'hints_lcp', 'hints_fonts', 'hints_facades', 'fleet_remote', 'ai_write', 'lazy_elements', 'cache_fragments', 'cache_edge_variants' ] as $key ) {
 			if ( isset( $input[ $key ] ) && is_bool( $input[ $key ] ) ) {
 				$out[ $key ] = $input[ $key ];
 			}

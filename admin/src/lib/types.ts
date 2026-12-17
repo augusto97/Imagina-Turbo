@@ -517,8 +517,9 @@ export interface WooInspect {
 
 export interface ShieldStatus {
 	enabled: boolean;
-	settings: { static: boolean; author: boolean; xmlrpc: boolean; rest_users: boolean; heartbeat: boolean; prefetch: boolean; facets: boolean; facets_views: boolean; facets_robots: boolean; facets_empty404: boolean; facets_scope: 'combos' | 'all'; heartbeat_admin: number; heartbeat_editor: number; filter_limit: number };
+	settings: { static: boolean; author: boolean; xmlrpc: boolean; rest_users: boolean; heartbeat: boolean; prefetch: boolean; login: boolean; login_attempts: number; facets: boolean; facets_views: boolean; facets_robots: boolean; facets_empty404: boolean; facets_scope: 'combos' | 'all'; heartbeat_admin: number; heartbeat_editor: number; filter_limit: number };
 	required: { xmlrpc: boolean; rest_users: boolean };
+	login_by?: string;
 	robots: { url: string; physical: boolean; rules: string[] };
 	cron: { disabled: boolean; command: string; wp_cli: string; php: string; last: number; panel: '' | 'cpanel' | 'directadmin' | 'plesk'; steps: string };
 }
@@ -611,7 +612,7 @@ export interface FirewallStatus {
 	error: string;
 	events: FirewallEvents;
 	origin: { samples: number; cloudflare: number; direct: number; local: number; proxy_ip: number; state: 'unknown' | 'no_cloudflare' | 'open' | 'closed'; message: string; real_ip_missing: boolean; ranges_url: string };
-	htaccess: { server: string; applicable: boolean; ols: boolean; block: string; exists: boolean; writable: boolean; active: boolean; backup_at: number };
+	htaccess: { server: string; applicable: boolean; ols: boolean; block: string; exists: boolean; writable: boolean; active: boolean; outdated?: boolean; backup_at: number };
 }
 
 export interface FilterProbe {

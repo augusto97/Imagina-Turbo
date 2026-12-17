@@ -15,6 +15,13 @@
  *   combinaciones sin resultados. Solo cambia el código de estado: el visitante ve la misma página
  *   («No se encontraron productos» con los filtros para cambiarlos). No se aplica a las peticiones de
  *   los filtros AJAX del tema (WoodMart usa PJAX), que esperan un 200.
+ * - Límite de intentos de inicio de sesión (0.30.0): LoginGuard, solo en peticiones que pueden iniciar
+ *   sesión (POST o credenciales HTTP).
+ * - XML-RPC abierto porque un plugin lo necesita (0.30.0): sin los métodos de pingback.
+ * - Enumeración de usuarios, capa tardía (0.30.0): la guardia temprana no puede validar la sesión, así
+ *   que aquí, con is_user_logged_in(), se cierra lo que se le escapa: ?author=N (por GET o POST) da 404,
+ *   las rutas /wp/v2/users no existen para quien no inició sesión (también las que se piden por _embed,
+ *   rest_route o /index.php/wp-json) y el sitemap del core no lista autores.
  *
  * @package ImaginaTurbo
  */
@@ -37,6 +44,19 @@ final class ShieldModule implements ModuleInterface {
 
 	public function register( Container $container, RequestContext $request ): void {
 		$shield = self::settings();
+		if ( $shield['login'] && self::authAttempt( $_SERVER ) ) {
+			( new LoginGuard( $container, $shield['login_attempts'] ) )->register();
+		}
+		if ( RequestType::XmlRpc === $request->type && $shield['pingbacks'] ) {
+			add_filter( 'xmlrpc_methods', [ self::class, 'withoutPingbacks' ] );
+		}
+		if ( $shield['author'] ) {
+			add_action( 'parse_request', [ self::class, 'blockAuthorQuery' ], 1 );
+			add_filter( 'wp_sitemaps_add_provider', [ self::class, 'withoutUsersSitemap' ], 10, 2 );
+		}
+		if ( $shield['rest_users'] ) {
+			add_filter( 'rest_endpoints', [ self::class, 'hideUsersEndpoints' ], 99 );
+		}
 		if ( RequestType::FrontendHtml === $request->type ) {
 			if ( $shield['heartbeat'] ) {
 				add_action( 'wp_enqueue_scripts', [ self::class, 'removeFrontendHeartbeat' ], 100 );
@@ -57,12 +77,17 @@ final class ShieldModule implements ModuleInterface {
 	}
 
 	/**
-	 * @return array{heartbeat: bool, heartbeat_admin: int, heartbeat_editor: int, filter_limit: int, facets_robots: bool, facets_views: bool, facets_all: bool, facets_empty404: bool}
+	 * @return array{heartbeat: bool, heartbeat_admin: int, heartbeat_editor: int, filter_limit: int, facets_robots: bool, facets_views: bool, facets_all: bool, facets_empty404: bool, author: bool, rest_users: bool, login: bool, pingbacks: bool, login_attempts: int}
 	 */
 	public static function settings(): array {
 		$s = Runtime::$config?->get( 'shield', [] );
 		$s = is_array( $s ) ? $s : [];
 		return [
+			'login'            => true === ( $s['login'] ?? false ),
+			'pingbacks'        => true === ( $s['pingbacks'] ?? false ),
+			'login_attempts'   => is_int( $s['login_attempts'] ?? null ) ? max( 3, min( 50, $s['login_attempts'] ) ) : 10,
+			'author'           => true === ( $s['author'] ?? false ),
+			'rest_users'       => true === ( $s['rest_users'] ?? false ),
 			'heartbeat'        => false !== ( $s['heartbeat'] ?? true ),
 			'heartbeat_admin'  => is_int( $s['heartbeat_admin'] ?? null ) ? $s['heartbeat_admin'] : 60,
 			'heartbeat_editor' => is_int( $s['heartbeat_editor'] ?? null ) ? $s['heartbeat_editor'] : 15,
@@ -72,6 +97,81 @@ final class ShieldModule implements ModuleInterface {
 			'facets_all'       => 'all' === ( $s['facets_scope'] ?? 'combos' ),
 			'facets_empty404'  => true === ( $s['facets_empty404'] ?? false ),
 		];
+	}
+
+	/**
+	 * La petición puede intentar iniciar sesión: un formulario enviado (POST) o credenciales HTTP
+	 * (contraseñas de aplicación). Las visitas normales no cargan el límite de intentos.
+	 *
+	 * @param array<mixed> $server $_SERVER.
+	 */
+	public static function authAttempt( array $server ): bool {
+		$method = is_string( $server['REQUEST_METHOD'] ?? null ) ? strtoupper( $server['REQUEST_METHOD'] ) : 'GET';
+		return ! in_array( $method, [ 'GET', 'HEAD', 'OPTIONS' ], true ) || isset( $server['PHP_AUTH_USER'] ) || isset( $server['HTTP_AUTHORIZATION'] ) || isset( $server['REDIRECT_HTTP_AUTHORIZATION'] );
+	}
+
+	/**
+	 * ?author=N sin sesión: la consulta se convierte en un 404 (la misma página que cualquier URL que no
+	 * existe). Solo si el author vino en la petición: /author/nombre/ usa author_name y sigue igual.
+	 *
+	 * @param mixed $wp Objeto WP.
+	 */
+	public static function blockAuthorQuery( mixed $wp ): void {
+		if ( ! $wp instanceof \WP || ! isset( $wp->query_vars['author'] ) || is_user_logged_in() ) {
+			return;
+		}
+		if ( ! EarlyGuard::authorQuery( $_GET, $_POST ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- solo se mira si existe.
+			return;
+		}
+		$wp->query_vars = [ 'error' => '404' ];
+		if ( ! headers_sent() ) {
+			header( 'X-ITB-Shield: author', true );
+		}
+	}
+
+	/**
+	 * Sin sesión, las rutas de usuarios no existen (404 rest_no_route): cubre _embed=author, rest_route
+	 * por POST y cualquier forma de escribir la ruta. Con sesión o con una contraseña de aplicación
+	 * válida, el editor y las apps siguen igual.
+	 *
+	 * @param mixed $endpoints Rutas registradas.
+	 * @return mixed
+	 */
+	public static function hideUsersEndpoints( mixed $endpoints ): mixed {
+		if ( ! is_array( $endpoints ) || is_user_logged_in() ) {
+			return $endpoints;
+		}
+		foreach ( array_keys( $endpoints ) as $route ) {
+			if ( is_string( $route ) && ( '/wp/v2/users' === $route || str_starts_with( $route, '/wp/v2/users/' ) ) ) {
+				unset( $endpoints[ $route ] );
+			}
+		}
+		return $endpoints;
+	}
+
+	/**
+	 * XML-RPC abierto porque un plugin lo necesita: sin los métodos de pingback, que se usan para que el
+	 * sitio ataque a otros (y para descubrir IPs detrás de Cloudflare).
+	 *
+	 * @param mixed $methods Métodos de XML-RPC.
+	 * @return mixed
+	 */
+	public static function withoutPingbacks( mixed $methods ): mixed {
+		if ( is_array( $methods ) ) {
+			unset( $methods['pingback.ping'], $methods['pingback.extensions.getPingbacks'] );
+		}
+		return $methods;
+	}
+
+	/**
+	 * El sitemap del core no lista autores (sus URL llevan el nombre de usuario).
+	 *
+	 * @param mixed $provider Proveedor.
+	 * @param mixed $name     Nombre del proveedor.
+	 * @return mixed
+	 */
+	public static function withoutUsersSitemap( mixed $provider, mixed $name ): mixed {
+		return 'users' === $name ? false : $provider;
 	}
 
 	/**

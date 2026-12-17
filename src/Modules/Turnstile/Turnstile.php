@@ -15,7 +15,12 @@
  * Un token aprobado se acepta hasta REUSES veces en sus 300 s para la misma acción (0.21.2): las
  * pasarelas que validan el pago en varios pasos (PayPal Payments valida el formulario por su endpoint y
  * después lo envía) disparan la validación de WooCommerce más de una vez con el mismo token, y
- * siteverify solo lo acepta la primera. Quien resuelve un desafío consigue como mucho tres intentos.
+ * siteverify solo lo acepta la primera. Quien resuelve un desafío consigue como mucho tres intentos,
+ * y desde la misma IP (0.30.0): un token aprobado ya no se puede repartir entre varias máquinas.
+ *
+ * Con éxito, el widget tiene que haberse resuelto en este sitio (0.30.0): siteverify devuelve el host
+ * donde se mostró y se compara con el de la petición (sin www). Las claves de prueba responden
+ * example.com y no se comparan.
  *
  * Falla abierto (regla 7): si siteverify no responde, responde un error interno o la clave secreta deja
  * de valer, el formulario sigue y queda un aviso en el registro (como mucho uno por hora). La prueba de
@@ -31,6 +36,7 @@ namespace ImaginaTurbo\Modules\Turnstile;
 use ImaginaTurbo\Cloudflare\TokenVault;
 use ImaginaTurbo\Core\Events\EventLog;
 use ImaginaTurbo\Core\Runtime;
+use ImaginaTurbo\Modules\Rum\RumCollector;
 
 /**
  * Cliente de siteverify y lectura de los ajustes compilados.
@@ -105,9 +111,10 @@ final class Turnstile {
 	/**
 	 * Verifica el token de un formulario. ok también es true cuando falla abierto (code "failopen").
 	 *
+	 * @param string $host Host de la petición (vacío = no se compara).
 	 * @return array{ok: bool, code: string}
 	 */
-	public function verify( string $token, string $action, string $ip ): array {
+	public function verify( string $token, string $action, string $ip, string $host = '' ): array {
 		$token = trim( $token );
 		if ( '' === $token ) {
 			return [
@@ -122,7 +129,7 @@ final class Turnstile {
 			];
 		}
 		// Ya aprobado en otro paso del mismo envío: siteverify lo rechazaría como duplicado.
-		$seen = 'itb_ts_' . substr( hash( 'sha256', $action . '|' . $token ), 0, 32 );
+		$seen = 'itb_ts_' . substr( hash( 'sha256', $action . '|' . RumCollector::ipBucket( $ip ) . '|' . $token ), 0, 32 );
 		$uses = get_transient( $seen );
 		if ( is_int( $uses ) && $uses > 0 ) {
 			if ( $uses >= self::REUSES ) {
@@ -153,7 +160,7 @@ final class Turnstile {
 				'code' => 'failopen',
 			];
 		}
-		$result = self::judge( $reply, $action, fn( string $why ) => $this->failOpen( $why ) );
+		$result = self::judge( $reply, $action, fn( string $why ) => $this->failOpen( $why ), $host );
 		if ( $result['ok'] && '' === $result['code'] ) {
 			set_transient( $seen, 1, 300 );
 		}
@@ -187,17 +194,25 @@ final class Turnstile {
 	}
 
 	/**
-	 * Decide con la respuesta de siteverify. Con éxito, la acción del widget tiene que coincidir: un
-	 * token del login no sirve para el registro.
+	 * Decide con la respuesta de siteverify. Con éxito, la acción del widget tiene que coincidir (un
+	 * token del login no sirve para el registro) y el host también (0.30.0).
 	 *
 	 * @param array<mixed>                $reply    Respuesta decodificada.
 	 * @param callable(string): void|null $failOpen Aviso cuando falla abierto.
+	 * @param string                      $host     Host de la petición (vacío = no se compara).
 	 * @return array{ok: bool, code: string}
 	 */
-	public static function judge( array $reply, string $action, ?callable $failOpen = null ): array {
+	public static function judge( array $reply, string $action, ?callable $failOpen = null, string $host = '' ): array {
 		if ( true === ( $reply['success'] ?? false ) ) {
 			$got = $reply['action'] ?? '';
 			if ( '' !== $action && is_string( $got ) && '' !== $got && $got !== $action ) {
+				return [
+					'ok'   => false,
+					'code' => 'invalid',
+				];
+			}
+			$where = $reply['hostname'] ?? '';
+			if ( '' !== $host && is_string( $where ) && '' !== $where && 'example.com' !== $where && self::bareHost( $where ) !== self::bareHost( $host ) ) {
 				return [
 					'ok'   => false,
 					'code' => 'invalid',
@@ -222,6 +237,15 @@ final class Turnstile {
 			'ok'   => false,
 			'code' => in_array( 'timeout-or-duplicate', $codes, true ) ? 'expired' : 'invalid',
 		];
+	}
+
+	/**
+	 * Host sin puerto, sin www y en minúsculas.
+	 */
+	public static function bareHost( string $host ): string {
+		$host = strtolower( trim( $host ) );
+		$host = (string) preg_replace( '/:\d+$/', '', $host );
+		return str_starts_with( $host, 'www.' ) ? substr( $host, 4 ) : $host;
 	}
 
 	/**

@@ -417,6 +417,13 @@ final class ConnectorTest extends TestCase {
 		$this->assertFalse( OAuthServer::adjustRequested( 'itb.read' ), 'el alcance pedido es el techo' );
 		$this->assertSame( '2001:0db8:0001:0002::/64', Connector::ipKey( '2001:db8:1:2:aaaa:bbbb:cccc:dddd' ) === Connector::ipKey( '2001:db8:1:2::1' ) ? '2001:0db8:0001:0002::/64' : 'distinto' );
 		$this->assertSame( '203.0.113.9', Connector::ipKey( '203.0.113.9' ) );
+		$this->assertSame( '203.0.113.9', Connector::ipKey( '::ffff:203.0.113.9' ), 'IPv4 escrita como IPv6' );
+		// 0.30.0: el login oculto no se revela a los visitantes anónimos.
+		Functions\when( 'wp_parse_url' )->alias( 'parse_url' );
+		$this->assertTrue( OAuthServer::standardLogin( 'https://tienda.test/wp-login.php' ) );
+		$this->assertTrue( OAuthServer::standardLogin( 'https://tienda.test/blog/wp-login.php' ) );
+		$this->assertFalse( OAuthServer::standardLogin( 'https://tienda.test/acceso-secreto/' ) );
+		$this->assertFalse( OAuthServer::standardLogin( 'https://tienda.test/wp-login.php?clave=x' ) );
 	}
 
 	public function test_old_session_logs_out_and_comes_back(): void {

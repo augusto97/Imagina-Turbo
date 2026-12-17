@@ -17,6 +17,12 @@
  * ambos reconocen («Mobile» y «Android» para LiteSpeed; teléfono y no tableta para WP Rocket). El
  * lote baja a la mitad de URLs: el servidor recibe las mismas peticiones por lote que antes.
  *
+ * Cookies de variación (0.33.0): si la página crea o cambia una (una tienda por sucursal que asigna la
+ * tienda en la primera visita), el plugin de caché no guarda esa respuesta (0.32.0). El recalentado la
+ * vuelve a pedir una vez, como un navegador, con las cookies que la página creó (menos las de sesión y
+ * carrito), y sigue enviándolas en el resto del lote. Así queda la copia de ese valor, con tags y
+ * refresco de nonces. Sin cookies de variación en el sitio, todo sigue como antes.
+ *
  * @package ImaginaTurbo
  */
 
@@ -71,6 +77,8 @@ final class Warmer {
 	 * @param list<string> $patterns  Exclusiones de precarga de la matriz (expresiones regulares).
 	 * @param list<string> $paths     Rutas que nunca se piden (carrito, checkout, cuenta, login).
 	 * @param list<string> $sitemaps  Sitemaps de la matriz para el plugin SEO activo.
+	 * @param list<string> $vary      Prefijos de las cookies de variación (0.33.0).
+	 * @param list<string> $skip      Prefijos de las cookies que nunca se envían (sesión, carrito).
 	 */
 	public function __construct(
 		private readonly PurgeQueueRepository $queue,
@@ -79,6 +87,8 @@ final class Warmer {
 		private readonly array $sitemaps,
 		private readonly bool $shared = false,
 		private readonly bool $mobile = false,
+		private readonly array $vary = [],
+		private readonly array $skip = [],
 	) {
 	}
 
@@ -140,41 +150,54 @@ final class Warmer {
 		$requests = 0;
 		$slow     = false;
 		$limited  = 0;
+		$replayed = 0;
+		// Cookies que se envían, por agente (escritorio y móvil): vacías hasta que una página crea una cookie
+		// de variación, y solo durante este lote.
+		$jars = array_fill( 0, count( $agents ), [] );
 		foreach ( $rows as $row ) {
 			$failed = false;
 			foreach ( $agents as $i => $agent ) {
-				$start    = microtime( true );
-				$response = wp_remote_get(
-					$row['item'],
-					[
-						'timeout'            => 15,
-						'redirection'        => 0,
-						'reject_unsafe_urls' => true,
-						'user-agent'         => $agent,
-						'cookies'            => [],
-						'headers'            => [ 'Accept' => 'text/html' ],
-						'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
-					]
-				);
-				$took     = ( microtime( true ) - $start ) * 1000;
-				$code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
-				// El servidor dice que no puede más: esta URL vuelve a la cola con el resto.
-				if ( in_array( $code, self::LIMIT_CODES, true ) ) {
-					$limited = $code;
-					break 2;
-				}
-				$ms += $took;
-				++$requests;
-				$failed = $failed || $code < 200 || $code >= 400;
-				if ( self::slow( $took, $this->shared ) ) {
-					$slow = true;
-					// Si falta la copia móvil, la URL vuelve a la cola completa.
-					if ( count( $agents ) - 1 === $i ) {
-						++$done;
-						$errors += $failed ? 1 : 0;
+				$tries = 0;
+				do {
+					$start    = microtime( true );
+					$response = wp_remote_get(
+						$row['item'],
+						[
+							'timeout'            => 15,
+							'redirection'        => 0,
+							'reject_unsafe_urls' => true,
+							'user-agent'         => $agent,
+							'cookies'            => $jars[ $i ],
+							'headers'            => [ 'Accept' => 'text/html' ],
+							'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+						]
+					);
+					$took     = ( microtime( true ) - $start ) * 1000;
+					$code     = is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response );
+					// El servidor dice que no puede más: esta URL vuelve a la cola con el resto.
+					if ( in_array( $code, self::LIMIT_CODES, true ) ) {
+						$limited = $code;
+						break 3;
 					}
-					break 2;
-				}
+					$ms += $took;
+					++$requests;
+					$failed = $failed || $code < 200 || $code >= 400;
+					if ( self::slow( $took, $this->shared ) ) {
+						$slow = true;
+						// Si falta la copia móvil, la URL vuelve a la cola completa.
+						if ( count( $agents ) - 1 === $i ) {
+							++$done;
+							$errors += $failed ? 1 : 0;
+						}
+						break 3;
+					}
+					// La página creó una cookie de variación: se repite una vez con las cookies que creó.
+					$again = false;
+					if ( 200 === $code && 1 === ++$tries && [] !== $this->vary && ! is_wp_error( $response ) ) {
+						[ $jars[ $i ], $again ] = self::replayCookies( $jars[ $i ], self::setCookies( $response ), $this->vary, $this->skip );
+						$replayed              += $again ? 1 : 0;
+					}
+				} while ( $again );
 			}
 			++$done;
 			$errors += $failed ? 1 : 0;
@@ -187,6 +210,7 @@ final class Warmer {
 					'last_run'     => time(),
 					'warmed'       => $state['warmed'] + $done,
 					'errors'       => $state['errors'] + $errors,
+					'replayed'     => $state['replayed'] + $replayed,
 					'paused_at'    => time(),
 					'limited_at'   => time(),
 					'limited_code' => $limited,
@@ -204,6 +228,7 @@ final class Warmer {
 					'last_run'  => time(),
 					'warmed'    => $state['warmed'] + $done,
 					'errors'    => $state['errors'] + $errors,
+					'replayed'  => $state['replayed'] + $replayed,
 					'avg_ms'    => (int) round( $ms / $requests ),
 					'paused_at' => time(),
 				]
@@ -218,6 +243,7 @@ final class Warmer {
 				'last_run'  => time(),
 				'warmed'    => $state['warmed'] + $done,
 				'errors'    => $state['errors'] + $errors,
+				'replayed'  => $state['replayed'] + $replayed,
 				'avg_ms'    => $requests > 0 ? (int) round( $ms / $requests ) : $state['avg_ms'],
 				'paused_at' => 0,
 			]
@@ -239,7 +265,7 @@ final class Warmer {
 	}
 
 	/**
-	 * @return array{last_run: int, warmed: int, errors: int, avg_ms: int, paused_at: int, load: float, seeded_at: int, limited_at: int, limited_code: int, shared: bool, mobile: bool}
+	 * @return array{last_run: int, warmed: int, errors: int, replayed: int, avg_ms: int, paused_at: int, load: float, seeded_at: int, limited_at: int, limited_code: int, shared: bool, mobile: bool}
 	 */
 	public function state(): array {
 		$stored = get_option( self::STATE_OPTION, [] );
@@ -248,6 +274,7 @@ final class Warmer {
 			'last_run'     => (int) ( $stored['last_run'] ?? 0 ),
 			'warmed'       => (int) ( $stored['warmed'] ?? 0 ),
 			'errors'       => (int) ( $stored['errors'] ?? 0 ),
+			'replayed'     => (int) ( $stored['replayed'] ?? 0 ),
 			'avg_ms'       => (int) ( $stored['avg_ms'] ?? 0 ),
 			'paused_at'    => (int) ( $stored['paused_at'] ?? 0 ),
 			'load'         => (float) ( $stored['load'] ?? 0 ),
@@ -295,6 +322,51 @@ final class Warmer {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Cookies para repetir una petición del recalentado (0.33.0).
+	 *
+	 * Si la respuesta crea, cambia o borra una cookie de variación, devuelve las cookies que enviaría un
+	 * navegador después (las que había más las que la página creó, menos las de sesión y carrito) y true:
+	 * hay que repetir. Si no, las mismas cookies y false. Los valores van tal como los envió el servidor.
+	 *
+	 * @param array<array-key, string> $jar    Cookies enviadas.
+	 * @param list<string>             $values Valores de las cabeceras Set-Cookie de la respuesta.
+	 * @param list<string>             $vary   Prefijos de las cookies de variación.
+	 * @param list<string>             $skip   Prefijos de las cookies que no se envían.
+	 * @return array{0: array<array-key, string>, 1: bool}
+	 */
+	public static function replayCookies( array $jar, array $values, array $vary, array $skip ): array {
+		$next    = $jar;
+		$changed = false;
+		foreach ( HeaderEmitter::parseSetCookies( $values ) as [ $name, $value ] ) {
+			if ( HeaderEmitter::hasCookie( [ $name ], $skip ) ) {
+				continue;
+			}
+			$before = $jar[ $name ] ?? null;
+			if ( null === $value ) {
+				unset( $next[ $name ] );
+			} else {
+				$next[ $name ] = $value;
+			}
+			if ( $before !== $value && HeaderEmitter::hasCookie( [ $name ], $vary ) ) {
+				$changed = true;
+			}
+		}
+		return $changed ? [ $next, true ] : [ $jar, false ];
+	}
+
+	/**
+	 * Valores de las cabeceras Set-Cookie de una respuesta.
+	 *
+	 * @param array<string, mixed> $response Respuesta de wp_remote_get().
+	 * @return list<string>
+	 */
+	private static function setCookies( array $response ): array {
+		$header = wp_remote_retrieve_header( $response, 'set-cookie' );
+		$lines  = is_array( $header ) ? $header : [ $header ];
+		return array_values( array_filter( array_map( 'strval', $lines ), static fn( string $line ): bool => '' !== $line ) );
 	}
 
 	/**

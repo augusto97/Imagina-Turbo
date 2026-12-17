@@ -320,22 +320,16 @@ final class HeaderEmitter {
 		if ( [] === $vary ) {
 			return null;
 		}
-		// Valor con el que queda cada cookie (null si la borra). Si se envía dos veces, vale la última. La
-		// llave lleva un prefijo para que un nombre numérico no se convierta en entero.
-		$final = [];
+		$values = [];
 		foreach ( $headers as $header ) {
-			if ( ! str_starts_with( strtolower( $header ), 'set-cookie:' ) ) {
-				continue;
+			if ( str_starts_with( strtolower( $header ), 'set-cookie:' ) ) {
+				$values[] = substr( $header, strlen( 'set-cookie:' ) );
 			}
-			$attributes = explode( ';', trim( substr( $header, strlen( 'set-cookie:' ) ) ) );
-			$pair       = explode( '=', (string) array_shift( $attributes ), 2 );
-			$name       = trim( $pair[0] );
-			if ( '' === $name || ! self::hasCookie( [ $name ], $vary ) ) {
-				continue;
-			}
-			$final[ 'c' . $name ] = [ $name, self::expired( $attributes ) ? null : trim( $pair[1] ?? '' ) ];
 		}
-		foreach ( $final as [ $name, $value ] ) {
+		foreach ( self::parseSetCookies( $values ) as [ $name, $value ] ) {
+			if ( ! self::hasCookie( [ $name ], $vary ) ) {
+				continue;
+			}
 			// PHP cambia puntos y espacios del nombre por guiones bajos en $_COOKIE.
 			$current = $cookies[ $name ] ?? $cookies[ strtr( $name, '. ', '__' ) ] ?? null;
 			$current = is_scalar( $current ) ? (string) $current : null;
@@ -345,6 +339,27 @@ final class HeaderEmitter {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Cookies que dejan unas cabeceras Set-Cookie: nombre y valor tal como lo envía el servidor, o null si
+	 * la borra. Si una cookie se envía dos veces, vale la última.
+	 *
+	 * @param list<string> $values Valores de Set-Cookie, sin el nombre de la cabecera.
+	 * @return list<array{0: string, 1: string|null}>
+	 */
+	public static function parseSetCookies( array $values ): array {
+		// La llave lleva un prefijo para que un nombre numérico no se convierta en entero.
+		$final = [];
+		foreach ( $values as $line ) {
+			$attributes = explode( ';', trim( $line ) );
+			$pair       = explode( '=', (string) array_shift( $attributes ), 2 );
+			$name       = trim( $pair[0] );
+			if ( '' !== $name ) {
+				$final[ 'c' . $name ] = [ $name, self::expired( $attributes ) ? null : trim( $pair[1] ?? '' ) ];
+			}
+		}
+		return array_values( $final );
 	}
 
 	/**

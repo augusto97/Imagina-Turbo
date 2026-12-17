@@ -1005,7 +1005,7 @@ Edison eligió la segunda salida de la limitación conocida de la 0.31.0. docs/0
   - Reenviar el valor que el visitante ya tiene (un plugin que renueva la caducidad) no cuenta: esa copia se guarda como antes.
   - Las demás cookies (`ts_tienda`, `ts_tienda_src`) siguen como antes.
   - El edge no cambia: una respuesta con `Set-Cookie` ya salía `no-store`.
-- **Costo.** En Total Tools la primera visita ya salía siempre `miss`. Ahora no deja copia, y la copia buena la crea la siguiente visita que trae la cookie. El recalentado, que pide sin cookies, deja de llenar la caché en los sitios cuyo plugin crea la cookie en la primera visita (como Total Tools).
+- **Costo.** En Total Tools la primera visita ya salía siempre `miss`. Ahora no deja copia, y la copia buena la crea la siguiente visita que trae la cookie. El recalentado, que pedía sin cookies, dejaba de llenar la caché en los sitios cuyo plugin crea la cookie en la primera visita (como Total Tools). Resuelto en la 0.33.0.
 - **Matriz 1.2.2**: la nota de Total Sucursales cuenta este comportamiento.
 
 **Criterios de aceptación**:
@@ -1026,3 +1026,27 @@ Edison eligió la segunda salida de la limitación conocida de la 0.31.0. docs/0
   2. Con las cookies que asignó: `miss`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML.
   3. La tercera vez: `hit`.
 - [ ] Los criterios abiertos de la 0.31.0 siguen pendientes.
+
+## Versión 0.33.0 (el recalentado repite con las cookies de variación que recibe)
+
+Edison lo aprobó para cerrar el costo de la 0.32.0. docs/02 (coordinador de caché, recalentado) y `data/compat-matrix-README.md`.
+
+- **Qué cambia.** El recalentado empieza sin cookies. Si una respuesta 200 crea, cambia o borra una cookie de variación de la matriz, la URL se vuelve a pedir una vez con las cookies que la página creó, como haría un navegador. Esa primera respuesta no la guarda el plugin de caché (0.32.0); la segunda sí, como la copia de ese valor, con tags y refresco de nonces.
+- **Qué cookies se envían.** Todas las que creó la página, menos las de sesión y carrito (`bypass_cookies` y `cart_cookies` de la matriz, como `wp_woocommerce_session_`). Si faltara `ts_tienda`, Total Sucursales la volvería a crear y la copia saldría sin tags. Los valores van tal como los mandó el servidor.
+- **Hasta cuándo.** Durante el lote y por agente (escritorio y móvil): las demás URLs del lote ya salen con la tienda y no se repiten. Al terminar el lote se olvidan.
+- **Qué no cambia.** Sin cookies de variación en la matriz no se leen ni las cabeceras. No se repite tras un error, una redirección, un 508/503/429 ni una página lenta, y nunca más de una vez por URL y agente.
+- **Costo.** Una petición más por lote y agente en los sitios con tienda automática. La pantalla Caché cuenta las repeticiones («repetidas con cookies de variación»).
+- **Matriz 1.2.3**: la nota de Total Sucursales lo cuenta.
+
+**Criterios de aceptación**:
+
+- [x] 471 pruebas unitarias (4 nuevas):
+  - con tres URLs, la primera se pide dos veces (sin cookies y con las de la tienda) y las otras dos una vez, con las cookies de la tienda y sin la de sesión;
+  - sin cookies de variación no se envía ninguna;
+  - una sola repetición por URL, y ninguna tras un error;
+  - las cookies que se repiten: crear, cambiar, borrar, reenviar el mismo valor, sesión y carrito fuera.
+- [x] Sin el arreglo fallan las pruebas de repetir con la cookie de tienda y de repetir una sola vez.
+- [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,050 ms).
+- [ ] En totaltoolsoficial.com.ve, tras actualizar y purgar todo: Caché muestra «repetidas con cookies de variación» en el recalentado.
+- [ ] Después del recalentado, pedir una página recalentada con las cookies de la tienda automática: `x-litespeed-cache: hit`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML.
+- [ ] Los criterios abiertos de la 0.31.0 y la 0.32.0 siguen pendientes.

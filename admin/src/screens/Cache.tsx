@@ -255,7 +255,7 @@ function QueueCard( { status, onDone }: { status: CacheStatus; onDone: ( s: Cach
 					</KeyValue>
 					<KeyValue label={ __( 'En cola para recalentar' ) }>{ status.queue.warm }</KeyValue>
 					<KeyValue label={ __( 'Recalentadas' ) }>
-						{ w.warmed } { w.errors > 0 && <Badge tone="amber">{ `${ w.errors } ${ __( 'con error' ) }` }</Badge> } { w.avg_ms > 0 && <span className="itb:text-zinc-500">· { w.avg_ms } ms</span> } { w.mobile && <span className="itb:text-zinc-500">· { __( 'escritorio y móvil' ) }</span> }
+						{ w.warmed } { w.errors > 0 && <Badge tone="amber">{ `${ w.errors } ${ __( 'con error' ) }` }</Badge> } { w.avg_ms > 0 && <span className="itb:text-zinc-500">· { w.avg_ms } ms</span> } { w.mobile && <span className="itb:text-zinc-500">· { __( 'escritorio y móvil' ) }</span> } { ( w.replayed ?? 0 ) > 0 && <span className="itb:text-zinc-500" title={ __( 'La página creó una cookie de variación (por ejemplo, la tienda): se volvió a pedir con esa cookie para que la caché guarde su copia.' ) }>· { `${ w.replayed } ${ __( 'repetidas con cookies de variación' ) }` }</span> }
 					</KeyValue>
 					{ w.paused_at > 0 && (
 						<KeyValue label={ __( 'Pausado por carga' ) }>

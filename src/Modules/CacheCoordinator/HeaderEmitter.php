@@ -23,6 +23,12 @@
  * para Cloudflare. Antes una cookie de variación también dejaba sin tags ni refresco de nonces la copia
  * que el plugin de caché del servidor sí guarda (separada por esa cookie si el plugin la registra).
  *
+ * 0.32.0: una respuesta que crea, cambia o borra una cookie de variación tampoco la guarda el plugin de
+ * caché del servidor. LiteSpeed la guardaba como la copia del valor nuevo (la primera visita de una tienda
+ * por sucursal recibe la tienda en el mismo HTML), pero sin tags ni refresco de nonces, porque para
+ * nosotros una respuesta con Set-Cookie no es cacheable. Esa copia la crea la siguiente visita, que ya
+ * trae la cookie.
+ *
  * @package ImaginaTurbo
  */
 
@@ -58,12 +64,17 @@ final class HeaderEmitter {
 	/** @var array<int, true> Productos que la página muestra fuera de su contenido principal. */
 	private array $listed = [];
 
+	/** El plugin de caché ya recibió no-cache por una cookie de variación (0.32.0). */
+	private bool $varyBlocked = false;
+
 	/**
 	 * @param array{mode: string, edge_ttl: int, swr: int, sie: int, nonce_refresh: bool, edge_html: bool, bypass_paths: list<string>, edge_variants?: bool, custom_paths?: list<string>, custom_cookies?: list<string>} $settings Ajustes compilados.
 	 * @param list<string>                                                                               $bypassCookies Prefijos de cookies que impiden la caché (sesión, carrito, exclusiones).
 	 * @param callable(): void                                                                           $onCacheable   Se llama si la respuesta es cacheable (refresco de nonces).
 	 * @param list<string>                                                                               $cartCookies   Prefijos de cookies de carrito: esa respuesta tampoco la guarda el plugin de caché.
 	 * @param list<string>                                                                               $varyCookies   Prefijos de cookies de variación que impiden guardar en el edge (0.31.0).
+	 * @param list<string>                                                                               $setVaryCookies Prefijos de todas las cookies de variación: si la respuesta crea una, el plugin de caché no la guarda (0.32.0).
+	 * @param (\Closure(): (list<string>|null))|null                                                     $prepared      Cabeceras preparadas, o null si ya salieron. Solo para las pruebas: por defecto, headers_list().
 	 */
 	public function __construct(
 		private readonly array $settings,
@@ -74,6 +85,8 @@ final class HeaderEmitter {
 		private readonly mixed $onCacheable = null,
 		private readonly array $cartCookies = [],
 		private readonly array $varyCookies = [],
+		private readonly array $setVaryCookies = [],
+		private readonly ?\Closure $prepared = null,
 	) {
 	}
 
@@ -163,7 +176,8 @@ final class HeaderEmitter {
 
 	public function emit(): void {
 		$cookies       = array_map( 'strval', array_keys( $_COOKIE ) );
-		$this->verdict = Cacheability::decide(
+		$headers       = $this->prepared() ?? headers_list();
+		$verdict       = Cacheability::decide(
 			$this->settings,
 			[
 				'type'              => $this->request->type,
@@ -172,7 +186,7 @@ final class HeaderEmitter {
 				'cookies'           => $cookies,
 				'bypass_cookies'    => $this->bypassCookies,
 				'status'            => self::status(),
-				'headers'           => headers_list(),
+				'headers'           => $headers,
 				'preview'           => is_preview(),
 				'search'            => is_search(),
 				'password_required' => is_singular() && post_password_required(),
@@ -180,37 +194,44 @@ final class HeaderEmitter {
 				'bypass_path'       => [] !== $this->settings['bypass_paths'] && Cacheability::pathBypassed( $this->request->path, isset( $_SERVER['QUERY_STRING'] ) ? strtolower( (string) $_SERVER['QUERY_STRING'] ) : '', $this->settings['bypass_paths'] ), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- solo se compara con patrones.
 			]
 		);
-		$this->edge    = self::edgeDecision( $this->verdict, $cookies, $this->varyCookies );
+		$edge          = self::edgeDecision( $verdict, $cookies, $this->varyCookies );
+		$this->verdict = $verdict;
+		$this->edge    = $edge;
 
 		// Quien tiene carrito puede leer de la caché, pero su página (con su mini-carrito) no se guarda
 		// en ningún nivel: LSCache, con sus valores por defecto, la guardaría como pública.
-		if ( ! $this->verdict['cacheable'] && 'cookie' === $this->verdict['reason'] && self::hasCookie( $cookies, $this->cartCookies ) ) {
+		if ( ! $verdict['cacheable'] && 'cookie' === $verdict['reason'] && self::hasCookie( $cookies, $this->cartCookies ) ) {
 			$this->adapter->noCache( 'cart' );
 			ServerCaches::noCache();
 		}
 		// Exclusiones manuales (0.23.0): tampoco se guardan en el plugin de caché del servidor.
-		if ( ! $this->verdict['cacheable'] && $this->customExclusion( $this->verdict['reason'] ) ) {
+		if ( ! $verdict['cacheable'] && $this->customExclusion( $verdict['reason'] ) ) {
 			$this->adapter->noCache( 'excluded' );
 			ServerCaches::noCache();
 		}
+		// La respuesta crea una cookie de variación antes de la plantilla (0.32.0). Si el veredicto es
+		// cacheable, no hay Set-Cookie: no hace falta mirar.
+		if ( ! $verdict['cacheable'] ) {
+			$this->blockVaryCookie( $headers );
+		}
 
-		$tags           = $this->verdict['cacheable'] ? $this->tags->tags( TagBuilder::namesForCurrentQuery() ) : [];
+		$tags           = $verdict['cacheable'] ? $this->tags->tags( TagBuilder::namesForCurrentQuery() ) : [];
 		$this->tagsSent = $tags;
-		if ( $this->verdict['cacheable'] ) {
+		if ( $verdict['cacheable'] ) {
 			add_action( 'the_post', [ $this, 'noteListed' ] );
 		}
 		// LSCache recibe nuestros tags aunque no emitamos cabeceras al edge: así purgar por tag también
 		// purga la caché del servidor.
 		$this->adapter->addResponseTags( $tags );
 		// Los nonces caducan también en la caché del servidor (OpenLiteSpeed no tiene ESI para evitarlo).
-		if ( $this->verdict['cacheable'] && is_callable( $this->onCacheable ) ) {
+		if ( $verdict['cacheable'] && is_callable( $this->onCacheable ) ) {
 			( $this->onCacheable )();
 		}
 
 		if ( 'headers' !== $this->settings['mode'] || ! $this->settings['edge_html'] || headers_sent() ) {
 			return;
 		}
-		foreach ( self::edgeHeaders( $this->edge, $tags, $this->settings['swr'], $this->settings['sie'] ) as $line ) {
+		foreach ( self::edgeHeaders( $edge, $tags, $this->settings['swr'], $this->settings['sie'] ) as $line ) {
 			// Vary se suma a la del sitio (Accept-Encoding, la de los plugins); las demás se reemplazan.
 			header( $line, ! str_starts_with( $line, 'Vary:' ) );
 		}
@@ -223,10 +244,20 @@ final class HeaderEmitter {
 	 * Set-Cookie porque la regla respeta al origen).
 	 */
 	public function lateCheck(): void {
-		if ( null === $this->verdict || ! $this->verdict['cacheable'] || headers_sent() ) {
+		if ( null === $this->verdict || ( ! $this->verdict['cacheable'] && ( $this->varyBlocked || [] === $this->setVaryCookies ) ) ) {
 			return;
 		}
-		$reason = self::lateReason( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE, headers_list() );
+		$headers = $this->prepared();
+		if ( null === $headers ) {
+			return;
+		}
+		if ( ! $this->verdict['cacheable'] ) {
+			// Una cookie de variación creada durante el render (0.32.0). En una respuesta cacheable la cubre
+			// el Set-Cookie de abajo, que ya manda no-cache al plugin de caché con cualquier cookie.
+			$this->blockVaryCookie( $headers );
+			return;
+		}
+		$reason = self::lateReason( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE, $headers );
 		if ( null === $reason ) {
 			$this->addListedTags();
 			return;
@@ -242,6 +273,103 @@ final class HeaderEmitter {
 			header( self::HEADER . ': no-store', true );
 			header_remove( 'Cache-Tag' );
 		}
+	}
+
+	/**
+	 * Cabeceras preparadas, o null si ya salieron (entonces ya no se pueden corregir).
+	 *
+	 * @return list<string>|null
+	 */
+	private function prepared(): ?array {
+		if ( null !== $this->prepared ) {
+			return ( $this->prepared )();
+		}
+		return headers_sent() ? null : headers_list();
+	}
+
+	/**
+	 * Si la respuesta crea, cambia o borra una cookie de variación, el plugin de caché del servidor no la
+	 * guarda (0.32.0). Una sola vez por request.
+	 *
+	 * @param list<string> $headers Cabeceras preparadas.
+	 */
+	private function blockVaryCookie( array $headers ): void {
+		if ( $this->varyBlocked || [] === $this->setVaryCookies ) {
+			return;
+		}
+		$name = self::changedVaryCookie( $headers, $_COOKIE, $this->setVaryCookies );
+		if ( null === $name ) {
+			return;
+		}
+		$this->varyBlocked = true;
+		$this->adapter->noCache( 'vary_cookie_set: ' . $name );
+		ServerCaches::noCache();
+	}
+
+	/**
+	 * Primera cookie de variación que la respuesta crea, cambia o borra, o null (0.32.0).
+	 *
+	 * Volver a enviar el valor que el visitante ya tiene (un plugin que renueva la caducidad) no cuenta:
+	 * esa respuesta es la misma copia que ya le corresponde.
+	 *
+	 * @param list<string>            $headers Cabeceras preparadas.
+	 * @param array<array-key, mixed> $cookies Cookies del request ($_COOKIE).
+	 * @param list<string>            $vary    Prefijos de las cookies de variación.
+	 */
+	public static function changedVaryCookie( array $headers, array $cookies, array $vary ): ?string {
+		if ( [] === $vary ) {
+			return null;
+		}
+		// Valor con el que queda cada cookie (null si la borra). Si se envía dos veces, vale la última. La
+		// llave lleva un prefijo para que un nombre numérico no se convierta en entero.
+		$final = [];
+		foreach ( $headers as $header ) {
+			if ( ! str_starts_with( strtolower( $header ), 'set-cookie:' ) ) {
+				continue;
+			}
+			$attributes = explode( ';', trim( substr( $header, strlen( 'set-cookie:' ) ) ) );
+			$pair       = explode( '=', (string) array_shift( $attributes ), 2 );
+			$name       = trim( $pair[0] );
+			if ( '' === $name || ! self::hasCookie( [ $name ], $vary ) ) {
+				continue;
+			}
+			$final[ 'c' . $name ] = [ $name, self::expired( $attributes ) ? null : trim( $pair[1] ?? '' ) ];
+		}
+		foreach ( $final as [ $name, $value ] ) {
+			// PHP cambia puntos y espacios del nombre por guiones bajos en $_COOKIE.
+			$current = $cookies[ $name ] ?? $cookies[ strtr( $name, '. ', '__' ) ] ?? null;
+			$current = is_scalar( $current ) ? (string) $current : null;
+			$same    = null === $value ? null === $current : ( $value === $current || urldecode( $value ) === $current );
+			if ( ! $same ) {
+				return $name;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * La cookie se borra: Max-Age de 0 o menos (manda sobre Expires) o Expires en el pasado.
+	 *
+	 * @param list<string> $attributes Atributos de la cabecera Set-Cookie, sin el par nombre=valor.
+	 */
+	private static function expired( array $attributes ): bool {
+		$expires = null;
+		foreach ( $attributes as $attribute ) {
+			$pair = explode( '=', trim( $attribute ), 2 );
+			$key  = strtolower( trim( $pair[0] ) );
+			$val  = trim( $pair[1] ?? '' );
+			if ( 'max-age' === $key && 1 === preg_match( '/^-?\d+$/', $val ) ) {
+				return (int) $val <= 0;
+			}
+			if ( 'expires' === $key ) {
+				$expires = $val;
+			}
+		}
+		if ( null === $expires ) {
+			return false;
+		}
+		$time = strtotime( $expires );
+		return false !== $time && $time <= time();
 	}
 
 	/**

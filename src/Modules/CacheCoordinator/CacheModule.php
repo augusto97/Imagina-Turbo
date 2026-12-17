@@ -50,7 +50,8 @@ final class CacheModule implements ModuleInterface {
 			// Una cookie de variación (moneda, tienda, idioma) solo impide guardar en el edge (0.31.0): la copia
 			// del servidor la separa su plugin de caché y sigue llevando tags y refresco de nonces. Con
 			// variantes en el edge (0.18.0) las de nombre exacto van en la llave: ya no lo impiden.
-			$vary = self::edgeVaryCookies( Runtime::$config?->get( 'vary_cookies', [] ), $settings['edge_variants'] );
+			$allVary = Runtime::$config?->get( 'vary_cookies', [] );
+			$vary    = self::edgeVaryCookies( $allVary, $settings['edge_variants'] );
 
 			$onCacheable = null;
 			if ( RequestType::FrontendHtml === $type && $settings['nonce_refresh'] ) {
@@ -59,7 +60,10 @@ final class CacheModule implements ModuleInterface {
 				};
 			}
 			$cartCookies = array_values( array_filter( is_array( $cart ) ? $cart : [], 'is_string' ) );
-			( new HeaderEmitter( $settings, $cookies, $container->get( TagBuilder::class ), $container->get( CacheAdapter::class ), $request, $onCacheable, $cartCookies, $vary ) )->register();
+			// La respuesta que crea una de ellas no la guarda el plugin de caché (0.32.0): todas, también las
+			// de nombre exacto con variantes, porque el plugin de caché separa sus copias por cualquiera.
+			$setVary = self::edgeVaryCookies( $allVary, false );
+			( new HeaderEmitter( $settings, $cookies, $container->get( TagBuilder::class ), $container->get( CacheAdapter::class ), $request, $onCacheable, $cartCookies, $vary, $setVary ) )->register();
 		}
 
 		// Caché de fragmentos (0.17.0): menús en las páginas que se renderizan; la generación se invalida
@@ -103,7 +107,8 @@ final class CacheModule implements ModuleInterface {
 
 	/**
 	 * Prefijos de las cookies de variación que impiden guardar la página en el edge (0.31.0). Con variantes,
-	 * las de nombre exacto van en la llave y no cuentan; "nombre*" se compara por prefijo.
+	 * las de nombre exacto van en la llave y no cuentan; "nombre*" se compara por prefijo. Sin variantes
+	 * devuelve todas (0.32.0 las usa para el plugin de caché del servidor).
 	 *
 	 * @param mixed $vary     Cookies de variación de la config compilada.
 	 * @param bool  $variants Variantes por cookie en el edge activas.

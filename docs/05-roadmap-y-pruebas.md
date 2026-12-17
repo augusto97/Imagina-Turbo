@@ -984,9 +984,45 @@ Pedido desde Total Tools (Total Sucursales + Multi Locations, OpenLiteSpeed con 
 - [ ] Como un visitante que vuelve (todas sus cookies de tienda: `wcmlim_selected_location`, `wcmlim_selected_location_termid`, `wcmlim_nearby_location`, `ts_tienda`, `ts_tienda_src`), pedir una página recién purgada: la respuesta no trae `Set-Cookie` de tienda, `x-litespeed-tag` lleva `itb-all` y los `itb-l-…`, y el HTML trae el refresco de nonces (`<script id="itb-nonce">`). Comprobado ya en 0.29.0 (sin cookies de variación en la matriz). Con 0.31.0 debe seguir igual, y sin el arreglo se perdía.
 - [ ] Agotar o cambiar el precio de un producto de prueba que salga en una categoría, y pedir esa categoría con la cookie de una tienda: sale regenerada (`x-litespeed-cache: miss` la primera vez) y con el producto actualizado.
 
-**Limitación conocida (pendiente de decisión).** En Total Tools, la primera visita recibe la tienda automática en el mismo HTML. Se ve en el `Set-Cookie` de `ts_tienda` y de las `wcmlim_*`, y lo mismo le pasa al recalentado, que no manda cookies. LiteSpeed Cache guarda esa respuesta como la copia de esa tienda. Imagina Turbo la trata como no cacheable (`set_cookie`), así que esa copia sale sin tags ni refresco de nonces. Hay tres salidas:
+**Limitación conocida (resuelta en la 0.32.0 con la segunda salida).** En Total Tools, la primera visita recibe la tienda automática en el mismo HTML. Se ve en el `Set-Cookie` de `ts_tienda` y de las `wcmlim_*`, y lo mismo le pasa al recalentado, que no manda cookies. LiteSpeed Cache guarda esa respuesta como la copia de esa tienda. Imagina Turbo la trata como no cacheable (`set_cookie`), así que esa copia sale sin tags ni refresco de nonces. Hay tres salidas:
 - que Total Sucursales asigne la tienda por AJAX;
 - que el coordinador le diga a LiteSpeed que no guarde esa respuesta;
 - que la trate como cacheable solo en el servidor (LiteSpeed la separa por la cookie nueva).
 
 La tercera toca la regla de no cachear respuestas con `Set-Cookie`.
+
+## Versión 0.32.0 (el plugin de caché no guarda la respuesta que crea una cookie de variación)
+
+Edison eligió la segunda salida de la limitación conocida de la 0.31.0. docs/02 (coordinador de caché), docs/03 (regla del HTML) y `data/compat-matrix-README.md`.
+
+- **Qué cambia.** Si la respuesta crea, cambia o borra una cookie de variación de la matriz, el plugin de caché del servidor recibe `no-cache`:
+  - LiteSpeed Cache: `litespeed_control_set_nocache` con el motivo `vary_cookie_set: <cookie>`;
+  - WP Rocket: `DONOTCACHEPAGE`;
+  - Varnish y nginx: `Surrogate-Control`/`X-Accel-Expires`.
+
+  Se mira en `template_redirect` y otra vez en `shutdown`, por si la cookie aparece durante el render. Cuenta cualquier cookie de variación, también las de nombre exacto con las variantes activas. Antes LiteSpeed guardaba esa respuesta como la copia del valor nuevo, sin tags ni refresco de nonces.
+- **Qué no cambia.**
+  - Reenviar el valor que el visitante ya tiene (un plugin que renueva la caducidad) no cuenta: esa copia se guarda como antes.
+  - Las demás cookies (`ts_tienda`, `ts_tienda_src`) siguen como antes.
+  - El edge no cambia: una respuesta con `Set-Cookie` ya salía `no-store`.
+- **Costo.** En Total Tools la primera visita ya salía siempre `miss`. Ahora no deja copia, y la copia buena la crea la siguiente visita que trae la cookie. El recalentado, que pide sin cookies, deja de llenar la caché en los sitios cuyo plugin crea la cookie en la primera visita (como Total Tools).
+- **Matriz 1.2.2**: la nota de Total Sucursales cuenta este comportamiento.
+
+**Criterios de aceptación**:
+
+- [x] 467 pruebas unitarias (9 nuevas):
+  - la primera visita que crea la cookie de tienda: `no-cache` una sola vez, sin tags ni refresco de nonces;
+  - cambiar de tienda: `no-cache`;
+  - una cookie de tienda creada durante el render, después de otro `Set-Cookie`: `no-cache` en `shutdown`;
+  - reenviar el mismo valor y crear otras cookies: nada cambia;
+  - un `Set-Cookie` tardío en una página cacheable sigue con su motivo (`set_cookie`);
+  - con las cabeceras ya enviadas no se corrige nada;
+  - el módulo completo vigila todas las cookies de variación, también con variantes;
+  - la detección: valor codificado, `+`, borrar con `Max-Age` o `Expires`, `Max-Age` manda, vale la última, puntos en el nombre, nombres numéricos.
+- [x] Sin el arreglo fallan las pruebas de crear, cambiar y crear durante el render.
+- [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,041 ms).
+- [ ] En totaltoolsoficial.com.ve, tras actualizar, con una URL nueva (`?itbprobe=…`):
+  1. Sin cookies: la respuesta trae los `Set-Cookie` de las `wcmlim_*` y `x-litespeed-cache-control: no-cache`.
+  2. Con las cookies que asignó: `miss`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML.
+  3. La tercera vez: `hit`.
+- [ ] Los criterios abiertos de la 0.31.0 siguen pendientes.

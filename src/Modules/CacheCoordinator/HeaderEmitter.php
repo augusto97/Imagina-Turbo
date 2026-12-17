@@ -17,6 +17,12 @@
  * agregan como tags l-ID. Así, cuando un producto se agota o cambia de precio, se purgan también las
  * páginas que lo muestran (PurgeMap); una venta normal ya no las toca.
  *
+ * 0.31.0: dos veredictos. El del servidor (cookies de sesión y de carrito) decide los tags, los
+ * productos listados, el refresco de nonces y la revisión final. El del edge es ese mismo y, además,
+ * que el visitante no tenga una cookie de variación (moneda, tienda, idioma): solo decide las cabeceras
+ * para Cloudflare. Antes una cookie de variación también dejaba sin tags ni refresco de nonces la copia
+ * que el plugin de caché del servidor sí guarda (separada por esa cookie si el plugin la registra).
+ *
  * @package ImaginaTurbo
  */
 
@@ -40,8 +46,11 @@ final class HeaderEmitter {
 	/** Productos anotados como máximo por página (la cabecera Cache-Tag tiene límite). */
 	public const MAX_LISTED = 100;
 
-	/** @var array{cacheable: bool, reason: string, ttl: int}|null */
+	/** @var array{cacheable: bool, reason: string, ttl: int}|null Veredicto del servidor. */
 	private ?array $verdict = null;
+
+	/** @var array{cacheable: bool, reason: string, ttl: int}|null Veredicto del edge (0.31.0). */
+	private ?array $edge = null;
 
 	/** @var list<string> Tags emitidos en template_redirect. */
 	private array $tagsSent = [];
@@ -51,9 +60,10 @@ final class HeaderEmitter {
 
 	/**
 	 * @param array{mode: string, edge_ttl: int, swr: int, sie: int, nonce_refresh: bool, edge_html: bool, bypass_paths: list<string>, edge_variants?: bool, custom_paths?: list<string>, custom_cookies?: list<string>} $settings Ajustes compilados.
-	 * @param list<string>                                                                               $bypassCookies Prefijos de cookies que impiden la caché.
+	 * @param list<string>                                                                               $bypassCookies Prefijos de cookies que impiden la caché (sesión, carrito, exclusiones).
 	 * @param callable(): void                                                                           $onCacheable   Se llama si la respuesta es cacheable (refresco de nonces).
 	 * @param list<string>                                                                               $cartCookies   Prefijos de cookies de carrito: esa respuesta tampoco la guarda el plugin de caché.
+	 * @param list<string>                                                                               $varyCookies   Prefijos de cookies de variación que impiden guardar en el edge (0.31.0).
 	 */
 	public function __construct(
 		private readonly array $settings,
@@ -63,6 +73,7 @@ final class HeaderEmitter {
 		private readonly RequestContext $request,
 		private readonly mixed $onCacheable = null,
 		private readonly array $cartCookies = [],
+		private readonly array $varyCookies = [],
 	) {
 	}
 
@@ -84,6 +95,55 @@ final class HeaderEmitter {
 	}
 
 	/**
+	 * @return array{cacheable: bool, reason: string, ttl: int}|null
+	 */
+	public function edgeVerdict(): ?array {
+		return $this->edge;
+	}
+
+	/**
+	 * Veredicto del edge: el del servidor y, además, sin cookies de variación. El plugin de caché del
+	 * servidor separa sus copias por esas cookies (si el plugin que las pone se lo pide); el edge no, salvo
+	 * con variantes, y las de nombre exacto ya llegan quitadas de la lista.
+	 *
+	 * @param array{cacheable: bool, reason: string, ttl: int} $server  Veredicto del servidor.
+	 * @param list<string>                                     $cookies Nombres de las cookies del request.
+	 * @param list<string>                                     $vary    Prefijos de cookies de variación.
+	 * @return array{cacheable: bool, reason: string, ttl: int}
+	 */
+	public static function edgeDecision( array $server, array $cookies, array $vary ): array {
+		if ( ! $server['cacheable'] || ! self::hasCookie( $cookies, $vary ) ) {
+			return $server;
+		}
+		return [
+			'cacheable' => false,
+			'reason'    => 'vary_cookie',
+			'ttl'       => 0,
+		];
+	}
+
+	/**
+	 * Cabeceras para Cloudflare según el veredicto del edge.
+	 *
+	 * @param array{cacheable: bool, reason: string, ttl: int} $edge Veredicto del edge.
+	 * @param list<string>                                     $tags Tags de la página.
+	 * @return list<string>
+	 */
+	public static function edgeHeaders( array $edge, array $tags, int $swr, int $sie ): array {
+		$lines = [ self::HEADER . ': ' . Cacheability::edgeHeader( $edge['cacheable'], $edge['ttl'], $swr, $sie ) ];
+		if ( ! $edge['cacheable'] ) {
+			return $lines;
+		}
+		if ( [] !== $tags ) {
+			$lines[] = 'Cache-Tag: ' . implode( ',', $tags );
+		}
+		// Toda copia que guarda el edge lleva la variante en su llave (0.18.0). Siempre, no solo con las
+		// variantes activas: así ninguna copia queda guardada sin ella si se activan después.
+		$lines[] = 'Vary: ' . self::VARY_HEADER;
+		return $lines;
+	}
+
+	/**
 	 * La página está en una exclusión manual: una ruta o una cookie elegidas en el admin.
 	 */
 	private function customExclusion( string $reason ): bool {
@@ -102,13 +162,14 @@ final class HeaderEmitter {
 	}
 
 	public function emit(): void {
+		$cookies       = array_map( 'strval', array_keys( $_COOKIE ) );
 		$this->verdict = Cacheability::decide(
 			$this->settings,
 			[
 				'type'              => $this->request->type,
 				'method'            => $this->request->method,
 				'logged_in'         => is_user_logged_in(),
-				'cookies'           => array_map( 'strval', array_keys( $_COOKIE ) ),
+				'cookies'           => $cookies,
 				'bypass_cookies'    => $this->bypassCookies,
 				'status'            => self::status(),
 				'headers'           => headers_list(),
@@ -119,10 +180,11 @@ final class HeaderEmitter {
 				'bypass_path'       => [] !== $this->settings['bypass_paths'] && Cacheability::pathBypassed( $this->request->path, isset( $_SERVER['QUERY_STRING'] ) ? strtolower( (string) $_SERVER['QUERY_STRING'] ) : '', $this->settings['bypass_paths'] ), // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- solo se compara con patrones.
 			]
 		);
+		$this->edge    = self::edgeDecision( $this->verdict, $cookies, $this->varyCookies );
 
 		// Quien tiene carrito puede leer de la caché, pero su página (con su mini-carrito) no se guarda
 		// en ningún nivel: LSCache, con sus valores por defecto, la guardaría como pública.
-		if ( ! $this->verdict['cacheable'] && 'cookie' === $this->verdict['reason'] && self::hasCookie( array_map( 'strval', array_keys( $_COOKIE ) ), $this->cartCookies ) ) {
+		if ( ! $this->verdict['cacheable'] && 'cookie' === $this->verdict['reason'] && self::hasCookie( $cookies, $this->cartCookies ) ) {
 			$this->adapter->noCache( 'cart' );
 			ServerCaches::noCache();
 		}
@@ -148,14 +210,9 @@ final class HeaderEmitter {
 		if ( 'headers' !== $this->settings['mode'] || ! $this->settings['edge_html'] || headers_sent() ) {
 			return;
 		}
-		header( self::HEADER . ': ' . Cacheability::edgeHeader( $this->verdict['cacheable'], $this->verdict['ttl'], $this->settings['swr'], $this->settings['sie'] ), true );
-		if ( [] !== $tags ) {
-			header( 'Cache-Tag: ' . implode( ',', $tags ), true );
-		}
-		// Toda copia que guarda el edge lleva la variante en su llave (0.18.0). Siempre, no solo con las
-		// variantes activas: así ninguna copia queda guardada sin ella si se activan después.
-		if ( $this->verdict['cacheable'] ) {
-			header( 'Vary: ' . self::VARY_HEADER, false );
+		foreach ( self::edgeHeaders( $this->edge, $tags, $this->settings['swr'], $this->settings['sie'] ) as $line ) {
+			// Vary se suma a la del sitio (Accept-Encoding, la de los plugins); las demás se reemplazan.
+			header( $line, ! str_starts_with( $line, 'Vary:' ) );
 		}
 	}
 
@@ -179,6 +236,7 @@ final class HeaderEmitter {
 			'reason'    => $reason,
 			'ttl'       => 0,
 		];
+		$this->edge    = $this->verdict;
 		$this->adapter->noCache( $reason );
 		if ( 'headers' === $this->settings['mode'] && $this->settings['edge_html'] ) {
 			header( self::HEADER . ': no-store', true );
@@ -204,7 +262,7 @@ final class HeaderEmitter {
 			return;
 		}
 		$this->adapter->addResponseTags( $listed );
-		if ( 'headers' === $this->settings['mode'] && $this->settings['edge_html'] ) {
+		if ( 'headers' === $this->settings['mode'] && $this->settings['edge_html'] && true === ( $this->edge['cacheable'] ?? false ) ) {
 			header( 'Cache-Tag: ' . implode( ',', array_values( array_unique( array_merge( $this->tagsSent, $listed ) ) ) ), true );
 		}
 	}

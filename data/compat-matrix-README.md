@@ -2,7 +2,7 @@
 
 Generada el 2026-10-12 a partir de WP Rocket 3.23.5.1 y Perfmatters 2.6.9 (ambos GPLv2+). Los datos se reestructuraron a un esquema propio; no se copió código.
 
-Versión de los datos: 1.2.0 (2026-12-04).
+Versión de los datos: 1.2.1 (2026-12-17).
 
 ## Contenido de `compat-matrix-v1.json`
 
@@ -12,7 +12,7 @@ Versión de los datos: 1.2.0 (2026-12-04).
 | `core.ignore_query_params` | 94 parámetros de campañas (utm, fbclid, gclid, gbraid, wbraid, srsltid, hsa_*…) que se quitan de la llave de caché. Se limpiaron errores del origen (`"and hsa_ver"`, `"plus hsa_la"`, duplicados). |
 | `core.preload_exclude_patterns` | Enlaces que el crawler nunca debe seguir (mailto, tel, whatsapp, javascript:, jet-popup…). |
 | `core.staging_domains` | 61 dominios de staging donde no se aplican reglas de Cloudflare ni purgas. |
-| `integrations[]` | 411 entradas (294 plugins, 117 temas). Cada una: `detect`, y según aplique `cache`, `purge`, `preload`, `delay_js`, `filters`, `notes`, `sources`. |
+| `integrations[]` | 413 entradas (296 plugins, 117 temas). Cada una: `detect`, y según aplique `cache`, `purge`, `preload`, `delay_js`, `filters`, `notes`, `sources`. |
 | `third_party_scripts_never_delay` | Analytics, redes de anuncios, pasarelas de pago (Stripe) y otros servicios que se rompen si se retrasan. |
 | `delay_js_global_exclusions` | Exclusiones globales de delay/defer (inline y externas). |
 | `overlapping_plugins` | Plugins con funciones que se pisan con las nuestras, agrupados por módulo. |
@@ -20,7 +20,7 @@ Versión de los datos: 1.2.0 (2026-12-04).
 ### Tipos de reglas de caché por integración
 
 - `bypass_paths` / `bypass_paths_dynamic`: no cachear esas rutas. Las dinámicas (IDs de páginas de Woo, slug de login oculto, etc.) se resuelven al compilar la configuración, nunca en cada request.
-- `vary_cookies`: la caché se separa por el valor de la cookie (moneda, país, consentimiento).
+- `vary_cookies`: la caché se separa por el valor de la cookie (moneda, país, tienda, consentimiento). En el edge impiden guardar la página (o van en la llave con las variantes); la copia del servidor la separa el plugin de caché.
 - `require_cookie_before_cache`: no servir caché hasta que la cookie exista (p. ej. moneda por geolocalización).
 - `cart_cookies` (Woo): solo actúan como bypass si el módulo de carrito por Store API está desactivado.
 - `cache_key_query_params_conditional`: parámetros que sí deben formar parte de la llave en ciertas configuraciones (`v` de geolocalización de Woo, `lang` de WPML).
@@ -51,6 +51,13 @@ Cambios de datos en 1.1.0: valores en texto libre convertidos a datos procesable
 | `entries[].prefixes` | Prefijos de las opciones (3 caracteres o más, en minúsculas). Gana el más largo. Si un prefijo coincide con la carpeta de otra cosa instalada (`pdt_` con un plugin `pdt-…`), se trata como compartido. |
 | `entries[].names` | Nombres exactos (`redux_builder_amp`, `wp_reset`). Ganan a un prefijo compartido. |
 | `entries[].delete` | `false`: el grupo solo se puede quitar del autoload, no borrar (prefijos que también traen temas o plugins de terceros dentro: `option_tree`, `jetpack`). |
+
+### Cambios de datos en 1.2.1
+
+- Fuente nueva `imagina`: plugins propios de Imagina WP o comprobados en sitios de clientes.
+- **Total Sucursales** (propio): `vary_cookies` `wcmlim_selected_location_termid` y `ts_estado` (tienda y estado del cliente).
+- **MULTILOCA – Multi Locations Inventory Management**: `vary_cookies` `wcmlim_selected_location` y `wcmlim_selected_location_termid`, que el plugin pone siempre juntas (`public/js/wcmlim-public.js`). Las de posición (`wcmlim_user_lat`/`lng`) no se usan como variante.
+- Desde la 0.31.0 de Imagina Turbo, una `vary_cookie` solo impide guardar la página en el edge (o va en su llave con las variantes). La copia del plugin de caché del servidor sigue llevando tags y refresco de nonces. Ese plugin la separa por la cookie si el plugin que la pone se lo pide (en LiteSpeed Cache, «Vary Cookies»).
 
 Para añadir un plugin o un tema basta con una entrada nueva. Mientras no exista el endpoint de la matriz en el hub (`/v1/compat/latest`, sin implementar), la tabla viaja con cada versión del plugin.
 

@@ -63,7 +63,7 @@ Hace lo que nadie más hace bien:
 | `docs/03-cloudflare-y-firewall.md` | Cliente de API, permisos del token, plantillas de reglas, purga, analíticas, ciclo de optimización, firewall por capas (8G), límites por plan. |
 | `docs/04-admin-y-api.md` | Pantallas del admin, endpoints REST, tablas, opciones, protocolo con el hub. |
 | `docs/05-roadmap-y-pruebas.md` | Fases con criterios de aceptación, estrategia de pruebas, servicio verificador con Playwright, métricas. |
-| `data/compat-matrix-v1.json` | Matriz de compatibilidad (411 integraciones). Esquema en `data/compat-matrix-README.md`. |
+| `data/compat-matrix-v1.json` | Matriz de compatibilidad (413 integraciones). Esquema en `data/compat-matrix-README.md`. |
 
 ## Cómo trabajar en este repo
 

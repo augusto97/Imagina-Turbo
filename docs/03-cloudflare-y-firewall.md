@@ -100,7 +100,7 @@ and not (http.request.uri.path eq "/mi-cuenta" or starts_with(http.request.uri.p
 - `itb_bypass` (cookie del kill switch por admin) se excluye para que el admin vea el origen sin el plugin, no la copia del edge.
 
 - Si el módulo `WooCart` está **inactivo**, agregar `and not http.cookie contains "woocommerce_items_in_cart"`.
-- Agregar las cookies de variación/bypass de la matriz que apliquen al sitio (moneda, idioma, consentimiento). En el edge, una cookie de variación se trata como **bypass** salvo que estén activas las variantes por cookie (4.5, 0.18.0).
+- Agregar las cookies de variación/bypass de la matriz que apliquen al sitio (moneda, idioma, consentimiento). En el edge, una cookie de variación se trata como **bypass** salvo que estén activas las variantes por cookie (4.5, 0.18.0). Solo en el edge: la copia del plugin de caché del servidor la separa ese plugin y sigue llevando tags y refresco de nonces (0.31.0).
 - Excluir `s=` solo si Imagina Search no marca sus resultados como cacheables.
 - Controlar la longitud de la expresión: hay un límite por plan. Si se excede, agrupar rutas con `starts_with` o mover exclusiones al origen (que manda `no-store`).
 

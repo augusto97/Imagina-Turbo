@@ -957,3 +957,36 @@ Revisión completa de seguridad en cinco frentes (escudo y loader, firewall en C
 - [ ] En un sitio Apache con las reglas del `.htaccess`: aparece el aviso de reglas antiguas, «Actualizar las reglas» las reescribe y la autoprueba pasa.
 - [ ] Turnstile en el login: entrar normal; un token copiado a otra máquina se rechaza.
 - [ ] Hub: una plantilla que apaga `shield_login` aplicada desde el hub queda en `skipped`; aplicada desde el admin, sí se aplica.
+
+## Versión 0.31.0 (cookies de variación solo en el edge; tiendas por sucursal en la matriz)
+
+Pedido desde Total Tools (Total Sucursales + Multi Locations, OpenLiteSpeed con LiteSpeed Cache, coordinador en sync). docs/02 (coordinador de caché, variantes por cookie), docs/03 (regla del HTML) y `data/compat-matrix-README.md`.
+
+- **Dos veredictos en el coordinador.** Una cookie de variación de la matriz (moneda, tienda, idioma, consentimiento) ya solo impide guardar la página en el edge, o va en su llave con las variantes. La copia que guarda el plugin de caché del servidor sigue recibiendo tags (también `l-ID`), refresco de nonces y la revisión final. Antes la perdía en cualquier modo: hoy pasa en los sitios con Cookie Notice, WooCommerce Multilingual, Aelia, GDPR o UK Cookie Consent, para cada visitante con esas cookies. Las purgas por producto no le llegaban y sus nonces caducaban en copias de varios días. El carrito sigue mandando (`no-cache`). Un `nombre*` de la matriz ahora sí se compara por prefijo.
+- **Matriz 1.2.1** (413 entradas, 296 plugins), con la fuente nueva `imagina`:
+  - **Total Sucursales:** `wcmlim_selected_location_termid` y `ts_estado`.
+  - **MULTILOCA – Multi Locations Inventory Management:** `wcmlim_selected_location` y `wcmlim_selected_location_termid`, que el plugin pone siempre juntas.
+  - Si un día se activa el HTML en Cloudflare, nadie recibe la página de otra tienda.
+- **Pantalla Caché**: el texto de las variantes dice que esas cookies solo afectan al edge.
+
+**Criterios de aceptación**:
+
+- [x] 458 pruebas unitarias (10 nuevas):
+  - con la cookie de tienda en modo sync, el plugin de caché recibe los tags y arranca el refresco de nonces, también registrando el módulo completo;
+  - modo cabeceras sin variantes: `no-store` solo para el edge;
+  - con variantes, la cookie de nombre exacto va en la llave;
+  - carrito con y sin cookie de tienda: `no-cache`;
+  - sin cookies y con sesión iniciada, todo igual que antes;
+  - prefijos con `*` y el resolutor con los dos plugins.
+- [x] La prueba del módulo completo falla si las cookies de variación vuelven a mezclarse con las del servidor.
+- [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,042 ms).
+- [ ] En totaltoolsoficial.com.ve, tras actualizar: Caché muestra las cookies de tienda en «Variantes por cookie en el edge».
+- [ ] Como un visitante que vuelve (todas sus cookies de tienda: `wcmlim_selected_location`, `wcmlim_selected_location_termid`, `wcmlim_nearby_location`, `ts_tienda`, `ts_tienda_src`), pedir una página recién purgada: la respuesta no trae `Set-Cookie` de tienda, `x-litespeed-tag` lleva `itb-all` y los `itb-l-…`, y el HTML trae el refresco de nonces (`<script id="itb-nonce">`). Comprobado ya en 0.29.0 (sin cookies de variación en la matriz). Con 0.31.0 debe seguir igual, y sin el arreglo se perdía.
+- [ ] Agotar o cambiar el precio de un producto de prueba que salga en una categoría, y pedir esa categoría con la cookie de una tienda: sale regenerada (`x-litespeed-cache: miss` la primera vez) y con el producto actualizado.
+
+**Limitación conocida (pendiente de decisión).** En Total Tools, la primera visita recibe la tienda automática en el mismo HTML. Se ve en el `Set-Cookie` de `ts_tienda` y de las `wcmlim_*`, y lo mismo le pasa al recalentado, que no manda cookies. LiteSpeed Cache guarda esa respuesta como la copia de esa tienda. Imagina Turbo la trata como no cacheable (`set_cookie`), así que esa copia sale sin tags ni refresco de nonces. Hay tres salidas:
+- que Total Sucursales asigne la tienda por AJAX;
+- que el coordinador le diga a LiteSpeed que no guarde esa respuesta;
+- que la trate como cacheable solo en el servidor (LiteSpeed la separa por la cookie nueva).
+
+La tercera toca la regla de no cachear respuestas con `Set-Cookie`.

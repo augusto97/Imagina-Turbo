@@ -170,6 +170,11 @@ final class SafeMode {
 		if ( $pluginsFiltered && self::missingSymbol( $error ) ) {
 			return true;
 		}
+		// Memoria o tiempo agotados (0.30.0): caen donde se acabe, no en el código culpable, y un request
+		// pesado hecho a propósito no debe poder apagar el plugin.
+		if ( self::resourceExhausted( $error ) ) {
+			return false;
+		}
 		$file = isset( $error['file'] ) && is_string( $error['file'] ) ? $error['file'] : '';
 		if ( '' === $file || '' === $this->pluginDir ) {
 			return false;
@@ -194,7 +199,19 @@ final class SafeMode {
 	 */
 	public static function missingSymbol( array $error ): bool {
 		$message = isset( $error['message'] ) && is_string( $error['message'] ) ? $error['message'] : '';
-		return 1 === preg_match( '/call to undefined (function|method)|(class|interface|trait|enum) "[^"]*" not found|undefined constant|must be a valid callback/i', $message );
+		// Anclado al principio del mensaje (0.30.0): antes bastaba con que el texto apareciera en cualquier
+		// parte, así que una excepción que repetía el query ("?x=call to undefined function") contaba.
+		return 1 === preg_match( '/^(PHP Fatal error:\s+)?(Uncaught (Error|TypeError): )?(call to undefined (function|method)|(class|interface|trait|enum) "[^"]*" not found|undefined constant|[\w\\\\:]+\(\): Argument #\d+ \(\$\w+\) must be a valid callback)/i', $message );
+	}
+
+	/**
+	 * Fatal por memoria o tiempo de ejecución agotados.
+	 *
+	 * @param array<string, mixed> $error Resultado de error_get_last().
+	 */
+	public static function resourceExhausted( array $error ): bool {
+		$message = isset( $error['message'] ) && is_string( $error['message'] ) ? $error['message'] : '';
+		return 1 === preg_match( '/^(PHP Fatal error:\s+)?(Allowed memory size of \d+ bytes exhausted|Out of memory|Maximum execution time of \d+ seconds? exceeded)/i', $message );
 	}
 
 	/**

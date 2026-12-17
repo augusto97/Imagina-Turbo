@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace ImaginaTurbo\Support;
 
+use ImaginaTurbo\Modules\Rum\RumCollector;
+
 /**
  * Ventana fija por minuto.
  */
@@ -34,10 +36,12 @@ final class RateLimiter {
 	}
 
 	/**
-	 * IP del cliente tal como la ve PHP (el servidor debe poner la real si hay proxy: docs/03).
+	 * Llave del cliente: la IP real detrás de Cloudflare (CF-Connecting-IP solo si la conexión viene de
+	 * sus rangos), con la IPv6 agrupada por /64 (0.30.0). Antes era REMOTE_ADDR: detrás de Cloudflare sin
+	 * mod_remoteip todos los visitantes compartían unas pocas IPs y un bot frenaba a todos.
 	 */
 	public static function clientIp(): string {
-		$ip = isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] ) ? $_SERVER['REMOTE_ADDR'] : '';
-		return false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? $ip : 'unknown';
+		$ip = RumCollector::ipBucket( RumCollector::clientIp( $_SERVER ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- se valida con filter_var.
+		return '' === $ip ? 'unknown' : $ip;
 	}
 }

@@ -306,6 +306,25 @@ final class RumCollector {
 	}
 
 	/**
+	 * Llave de límite de tasa de una IP (0.30.0): la IPv4 tal cual (también la que llega como
+	 * ::ffff:a.b.c.d) y la IPv6 por su /64, que es lo que tiene un solo cliente. Sin agrupar, un VPS con
+	 * IPv6 estrenaba una dirección por petición y no lo frenaba ningún límite.
+	 */
+	public static function ipBucket( string $ip ): string {
+		$bin = false !== filter_var( $ip, FILTER_VALIDATE_IP ) ? inet_pton( $ip ) : false;
+		if ( false === $bin ) {
+			return '' === $ip ? '' : 'x' . md5( $ip );
+		}
+		if ( 4 === strlen( $bin ) ) {
+			return (string) inet_ntop( $bin );
+		}
+		if ( str_starts_with( $bin, str_repeat( "\0", 10 ) . "\xff\xff" ) ) {
+			return (string) inet_ntop( substr( $bin, 12 ) );
+		}
+		return bin2hex( substr( $bin, 0, 8 ) ) . '::/64';
+	}
+
+	/**
 	 * La IP está en los rangos de Cloudflare.
 	 */
 	public static function fromCloudflare( string $ip ): bool {
@@ -380,17 +399,61 @@ final class RumCollector {
 	}
 
 	/**
-	 * Tope global por minuto y, si hay dónde contarlo, por IP.
+	 * Tope por IP (IPv6 por /64) y luego el global por minuto. Primero el de la IP desde 0.30.0: antes un
+	 * solo cliente llenaba el cupo global y se perdían los beacons de todos los visitantes. Sin APCu ni
+	 * caché de objetos, los dos se cuentan en el archivo con bloqueo.
 	 */
 	private static function allow( string $ip ): bool {
 		$minute = intdiv( time(), 60 );
-		if ( self::counter( 'm' . $minute, 1, 120 ) > self::GLOBAL_LIMIT ) {
+		$bucket = '' === $ip ? '' : substr( md5( self::ipBucket( $ip ) ), 0, 12 );
+		if ( ! self::sharedMemory() ) {
+			return self::fileAllow( $bucket, $minute );
+		}
+		if ( '' !== $bucket && self::counter( 'ip' . $bucket . '_' . $minute, 1, 120, false ) > self::RATE_LIMIT ) {
 			return false;
 		}
-		if ( '' === $ip || ! self::sharedMemory() ) {
+		return self::counter( 'm' . $minute, 1, 120 ) <= self::GLOBAL_LIMIT;
+	}
+
+	/**
+	 * Los dos topes en el archivo de límites, en una sola escritura. El mapa por IP solo guarda las IPs
+	 * aceptadas en el minuto, así que nunca pasa del tope global.
+	 */
+	private static function fileAllow( string $bucket, int $minute ): bool {
+		$dir = Runtime::$dataDir;
+		if ( '' === $dir || ! is_dir( $dir ) ) {
 			return true;
 		}
-		return self::counter( 'ip' . md5( $ip ) . '_' . $minute, 1, 120, false ) <= self::RATE_LIMIT;
+		if ( ! class_exists( DataFile::class, false ) ) {
+			require_once dirname( __DIR__, 2 ) . '/Core/Safety/DataFile.php';
+		}
+		$handle = fopen( $dir . '/rum-limits.php', 'c+' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- loader MU, contador con bloqueo.
+		if ( false === $handle ) {
+			return true;
+		}
+		$allowed = true;
+		if ( flock( $handle, LOCK_EX ) ) {
+			$data    = json_decode( DataFile::strip( (string) stream_get_contents( $handle ) ), true );
+			$data    = is_array( $data ) ? $data : [];
+			$key     = 'm' . $minute;
+			$global  = is_array( $data['m'] ?? null ) && ( $data['m'][0] ?? null ) === $key ? (int) ( $data['m'][1] ?? 0 ) : 0;
+			$ips     = is_array( $data['ipm'] ?? null ) && ( $data['ipm'][0] ?? null ) === $minute && is_array( $data['ipm'][1] ?? null ) ? $data['ipm'][1] : [];
+			$mine    = '' === $bucket ? 0 : (int) ( $ips[ $bucket ] ?? 0 );
+			$allowed = $mine < self::RATE_LIMIT && $global < self::GLOBAL_LIMIT;
+			if ( $allowed ) {
+				$data['m'] = [ $key, $global + 1 ];
+				if ( '' !== $bucket ) {
+					$ips[ $bucket ] = $mine + 1;
+					$data['ipm']    = [ $minute, $ips ];
+				}
+				ftruncate( $handle, 0 );
+				rewind( $handle );
+				fwrite( $handle, DataFile::encode( $data ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- loader MU.
+			}
+			flock( $handle, LOCK_UN );
+		}
+		fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- idem.
+		return $allowed;
 	}
 
 	private static function sharedMemory(): bool {

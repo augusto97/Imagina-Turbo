@@ -272,7 +272,7 @@ final class ConfigCompiler {
 			'static_passthrough'          => array_map( 'strtolower', $compat['static_passthrough'] ?? [] ),
 			'integrations'                => $compat['integrations'] ?? [],
 			'woo'                         => $this->wooConfig( $theme ),
-			'shield'                      => $this->shieldConfig( $compat['requires'] ?? [] ),
+			'shield'                      => $this->shieldConfig( $compat['requires'] ?? [], $active ),
 			'tweaks'                      => $this->tweaksConfig(),
 			// Perfil de hosting (0.25.0): el recalentado lo lee en cron.
 			'hosting'                     => HostingProfile::compile( (string) $this->settings->get( 'hosting_profile', 'auto' ) ),
@@ -555,17 +555,26 @@ final class ConfigCompiler {
 	 * Escudo: lo moderado (XML-RPC, usuarios de la REST) solo se bloquea si ningún plugin activo lo
 	 * requiere según la matriz (docs/02 módulo 6).
 	 *
+	 * El límite de intentos de inicio de sesión (0.30.0) se aparta si otro plugin ya lo hace.
+	 *
 	 * @param array<string, mixed> $requires Requisitos de las integraciones activas.
+	 * @param list<string>         $active   Plugins activos.
 	 * @return array<string, mixed>
 	 */
-	private function shieldConfig( array $requires ): array {
+	private function shieldConfig( array $requires, array $active = [] ): array {
 		$xmlrpcRequired = true === ( $requires['xmlrpc'] ?? false );
 		$usersRequired  = true === ( $requires['rest_users'] ?? false );
 		$on             = fn( string $key ): bool => true === $this->settings->get( $key, true );
+		$loginBy        = self::loginLimiter( $active );
 		return [
+			'login'            => $on( 'shield_login' ) && '' === $loginBy,
+			'login_attempts'   => max( 3, min( 50, (int) $this->settings->get( 'shield_login_attempts', 10 ) ) ),
+			'login_by'         => $loginBy,
 			'static'           => $on( 'shield_static' ),
 			'author'           => $on( 'shield_author' ),
 			'xmlrpc'           => $on( 'shield_xmlrpc' ) && ! $xmlrpcRequired,
+			// 0.30.0: si un plugin necesita XML-RPC, queda abierto pero sin pingbacks (reflexión DDoS).
+			'pingbacks'        => $on( 'shield_xmlrpc' ),
 			'rest_users'       => $on( 'shield_rest_users' ) && ! $usersRequired,
 			'heartbeat'        => $on( 'shield_heartbeat' ),
 			'heartbeat_admin'  => (int) $this->settings->get( 'shield_heartbeat_admin', 60 ),
@@ -585,6 +594,40 @@ final class ConfigCompiler {
 				'rest_users' => $usersRequired,
 			],
 		];
+	}
+
+	/** Plugins que ya limitan los intentos de inicio de sesión (carpeta => nombre). */
+	public const LOGIN_LIMITERS = [
+		'wordfence'                           => 'Wordfence',
+		'better-wp-security'                  => 'Solid Security',
+		'ithemes-security-pro'                => 'Solid Security Pro',
+		'all-in-one-wp-security-and-firewall' => 'All In One WP Security',
+		'wp-simple-firewall'                  => 'Shield Security',
+		'wp-cerber'                           => 'WP Cerber',
+		'limit-login-attempts-reloaded'       => 'Limit Login Attempts Reloaded',
+		'limit-login-attempts'                => 'Limit Login Attempts',
+		'loginizer'                           => 'Loginizer',
+		'login-lockdown'                      => 'Login LockDown',
+		'wp-defender'                         => 'Defender',
+		'ninjafirewall'                       => 'NinjaFirewall',
+		'secupress'                           => 'SecuPress',
+		'bulletproof-security'                => 'BulletProof Security',
+		'malcare-security'                    => 'MalCare',
+	];
+
+	/**
+	 * Nombre del plugin activo que ya limita los intentos de inicio de sesión, o ''.
+	 *
+	 * @param list<string> $active Plugins activos (carpeta/archivo.php).
+	 */
+	public static function loginLimiter( array $active ): string {
+		foreach ( $active as $plugin ) {
+			$folder = explode( '/', $plugin )[0];
+			if ( isset( self::LOGIN_LIMITERS[ $folder ] ) ) {
+				return self::LOGIN_LIMITERS[ $folder ];
+			}
+		}
+		return '';
 	}
 
 	/**

@@ -477,6 +477,8 @@ final class AssetCheck {
 		return [
 			'timeout'             => $timeout,
 			'redirection'         => $redirects,
+			// Las URL salen del HTML: el mismo sitio, o direcciones públicas en puertos web, también tras redirigir.
+			'reject_unsafe_urls'  => true,
 			'user-agent'          => $agent,
 			'cookies'             => [],
 			// De un recurso basta el código: se corta la descarga.

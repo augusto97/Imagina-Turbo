@@ -147,12 +147,13 @@ final class Warmer {
 				$response = wp_remote_get(
 					$row['item'],
 					[
-						'timeout'     => 15,
-						'redirection' => 0,
-						'user-agent'  => $agent,
-						'cookies'     => [],
-						'headers'     => [ 'Accept' => 'text/html' ],
-						'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+						'timeout'            => 15,
+						'redirection'        => 0,
+						'reject_unsafe_urls' => true,
+						'user-agent'         => $agent,
+						'cookies'            => [],
+						'headers'            => [ 'Accept' => 'text/html' ],
+						'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
 					]
 				);
 				$took     = ( microtime( true ) - $start ) * 1000;
@@ -330,9 +331,11 @@ final class Warmer {
 		$response = wp_remote_get(
 			$url,
 			[
-				'timeout'    => 15,
-				'user-agent' => self::USER_AGENT,
-				'sslverify'  => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+				'timeout'            => 15,
+				'redirection'        => 2,
+				'reject_unsafe_urls' => true,
+				'user-agent'         => self::USER_AGENT,
+				'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
 			]
 		);
 		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
@@ -347,7 +350,12 @@ final class Warmer {
 			return [];
 		}
 		$urls = [];
+		$host = strtolower( (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST ) );
 		foreach ( array_slice( $locs, 0, 20 ) as $child ) {
+			// Solo sitemaps del propio sitio: un índice que apunte fuera no hace pedir nada a otro servidor.
+			if ( strtolower( (string) wp_parse_url( $child, PHP_URL_HOST ) ) !== $host ) {
+				continue;
+			}
 			$urls = array_merge( $urls, $this->fromSitemap( $child, $depth - 1 ) );
 			if ( count( $urls ) >= self::MAX_SEED ) {
 				break;

@@ -24,6 +24,9 @@ declare(strict_types=1);
 
 namespace ImaginaTurbo\Modules\Connector;
 
+use ImaginaTurbo\Modules\Rum\RumCollector;
+use ImaginaTurbo\Support\Throttle;
+
 /**
  * Datos comunes del conector.
  */
@@ -134,14 +137,21 @@ final class Connector {
 	}
 
 	/**
-	 * IP para los límites: en IPv6, el prefijo /64 (rotar direcciones dentro de una red no da más cupo).
+	 * Límite para peticiones anónimas por IP (0.30.0): APCu, la caché de objetos o un archivo con tope
+	 * de entradas, nunca la base de datos. Antes un transient por IP: una inundación de /token o
+	 * /authorize desde miles de IPs escribía una opción por petición.
+	 */
+	public static function anonBudget( string $key, int $max, int $window ): bool {
+		return ( Throttle::add( 'connector', $key, [ $window ] )[ $window ] ?? 0 ) <= $max;
+	}
+
+	/**
+	 * IP para los límites: en IPv6, el prefijo /64 (rotar direcciones dentro de una red no da más cupo),
+	 * y la IPv4 que llega como ::ffff:a.b.c.d, sin el prefijo (0.30.0).
 	 */
 	public static function ipKey( string $ip ): string {
-		if ( str_contains( $ip, ':' ) ) {
-			$bin = inet_pton( $ip );
-			return false === $bin ? $ip : bin2hex( substr( $bin, 0, 8 ) ) . '::/64';
-		}
-		return $ip;
+		$bucket = RumCollector::ipBucket( $ip );
+		return '' === $bucket ? $ip : $bucket;
 	}
 
 	/**

@@ -28,6 +28,13 @@ use ImaginaTurbo\Modules\Tweaks\TweakCatalog;
 
 final class ShieldFirewallTest extends TestCase {
 
+	protected function setUp(): void {
+		parent::setUp();
+		// El bloque del .htaccess usa la ruta de la portada.
+		Functions\when( 'home_url' )->justReturn( 'https://tienda.example.com/' );
+		Functions\when( 'wp_parse_url' )->alias( 'parse_url' );
+	}
+
 	private const ALL = [
 		'static'     => true,
 		'author'     => true,
@@ -49,7 +56,10 @@ final class ShieldFirewallTest extends TestCase {
 		// Con cookie de sesión, nombre no numérico o desactivado: sigue el core.
 		$this->assertNull( EarlyGuard::decide( RequestType::FrontendHtml, '/', 'wp-json', self::ALL, [ 'author' => '1' ], [ 'wordpress_logged_in_abc' => 'x' ], [] ) );
 		$this->assertNull( EarlyGuard::decide( RequestType::FrontendHtml, '/', 'wp-json', self::ALL, [ 'author' => 'admin' ], [], [] ) );
-		$this->assertNull( EarlyGuard::decide( RequestType::FrontendHtml, '/', 'wp-json', self::ALL, [ 'author' => [ '1' ] ], [], [] ) );
+		$this->assertSame( 404, EarlyGuard::decide( RequestType::FrontendHtml, '/', 'wp-json', self::ALL, [ 'author' => [ '1' ] ], [], [] )['status'] ?? 0, 'author[]=1 también (0.30.0)' );
+		$this->assertSame( 404, EarlyGuard::decide( RequestType::FrontendHtml, '/', 'wp-json', self::ALL, [ 'author' => '1abc' ], [], [] )['status'] ?? 0, 'WP_Query lo convierte en 1' );
+		$this->assertSame( 404, EarlyGuard::decide( RequestType::Other, '/', 'wp-json', self::ALL, [], [], [ 'REQUEST_METHOD' => 'POST' ], [ 'author' => '1' ] )['status'] ?? 0, 'por POST a una página' );
+		$this->assertNull( EarlyGuard::decide( RequestType::Other, '/wp-comments-post.php', 'wp-json', self::ALL, [], [], [], [ 'author' => 'Juan23' ] ), 'el nombre de quien comenta no' );
 		$this->assertNull( EarlyGuard::decide( RequestType::FrontendHtml, '/', 'wp-json', [ 'author' => false ] + self::ALL, [ 'author' => '1' ], [], [] ) );
 	}
 
@@ -66,6 +76,10 @@ final class ShieldFirewallTest extends TestCase {
 		$this->assertNull( EarlyGuard::decide( RequestType::Rest, '/wp-json/wp/v2/posts', 'wp-json', self::ALL, [], [], [] ) );
 		$this->assertTrue( EarlyGuard::isUsersRoute( '/api/wp/v2/users', 'api', [] ) );
 		$this->assertFalse( EarlyGuard::isUsersRoute( '/wp-json/wp/v2/usersx', 'api', [] ) );
+		// 0.30.0: index.php delante, rest_route por POST y en mayúsculas.
+		$this->assertTrue( EarlyGuard::isUsersRoute( '/index.php/wp-json/wp/v2/users', 'wp-json', [] ) );
+		$this->assertTrue( EarlyGuard::isUsersRoute( '/', 'wp-json', [], [ 'rest_route' => '/WP/V2/Users' ] ) );
+		$this->assertSame( 401, EarlyGuard::decide( RequestType::Rest, '/', 'wp-json', self::ALL, [], [], [], [ 'rest_route' => '/wp/v2/users' ] )['status'] ?? 0 );
 	}
 
 	public function test_filter_params(): void {
@@ -147,13 +161,15 @@ final class ShieldFirewallTest extends TestCase {
 		$this->assertSame( 'managed_challenge', $rules[0]['rule']->action, 'modo desafío al principio' );
 
 		$exploits = $fw->exploitsExpression();
-		$this->assertStringContainsString( 'http.host eq "tienda.example.com"', $exploits );
+		$this->assertStringContainsString( 'http.host in {"tienda.example.com" "www.tienda.example.com"}', $exploits, 'también la variante con www' );
+		$this->assertStringContainsString( 'contains "union/*"', $exploits );
 		$this->assertStringContainsString( 'url_decode(http.request.uri.query) contains "../"', $exploits );
 		$this->assertStringContainsString( 'starts_with(http.request.uri.path, "/wc-api/")', $exploits, 'webhooks excluidos' );
 		$this->assertStringContainsString( '"/wp-json/wompi/"', $exploits );
 		$this->assertStringNotContainsString( 'espacios', $exploits, 'rutas inválidas de la matriz se descartan' );
 
 		$this->assertStringContainsString( '/xmlrpc.php', $fw->surfaceExpression() );
+		$this->assertStringContainsString( 'starts_with(lower(http.request.uri.path), "/wp-content/uploads/") and (lower(http.request.uri.path) contains ".php" or http.request.uri.path.extension in {"phtml" "pht" "phar" "phps"})', $fw->surfaceExpression() );
 		$withJetpack = new FirewallTemplates( self::site( true ), $limits, [], true );
 		$this->assertStringNotContainsString( 'xmlrpc', $withJetpack->surfaceExpression() );
 		$this->assertStringContainsString( '"sqlmap"', $withJetpack->botsExpression() );
@@ -177,6 +193,9 @@ final class ShieldFirewallTest extends TestCase {
 		$this->assertStringContainsString( '"/wp-login.php"', $free->expression );
 		$this->assertStringContainsString( '"/acceso"', $free->expression );
 		$this->assertStringContainsString( '"/wp-json/wc/store/v1/checkout"', $free->expression );
+		foreach ( [ '"/wp-json/wc/store/checkout"', '"/index.php/wp-json/wc/store/v1/checkout"', '"/wp-login.php/"', '"/wp-json/wc/store/v1/checkout/"' ] as $variant ) {
+			$this->assertStringContainsString( $variant, $free->expression, 'variantes que llegan al mismo archivo' );
+		}
 		$body = $free->body();
 		$this->assertSame( [ 'cf.colo.id', 'ip.src' ], $body['ratelimit']['characteristics'] );
 		$this->assertSame( 10, $body['ratelimit']['period'] );
@@ -184,12 +203,16 @@ final class ShieldFirewallTest extends TestCase {
 
 		$pro = ( new FirewallTemplates( self::site(), PlanLimits::fromFile( 'pro', self::pluginDir() . '/data/cloudflare-limits.json' ), [], true ) )->rateLimitRule( 'r' );
 		$this->assertStringContainsString( 'wc-ajax=checkout', $pro->expression );
+		$this->assertStringContainsString( 'rest_route=/wc/store', $pro->expression );
 		$this->assertSame( 600, $pro->body()['ratelimit']['mitigation_timeout'] );
 	}
 
 	public function test_origin_lock_classify(): void {
 		$this->assertSame( OriginLock::CLOUDFLARE, OriginLock::classify( [ 'HTTP_CF_RAY' => 'x', 'HTTP_CF_CONNECTING_IP' => '190.1.2.3', 'REMOTE_ADDR' => '190.1.2.3' ] ) );
 		$this->assertSame( OriginLock::CLOUDFLARE_PROXY_IP, OriginLock::classify( [ 'HTTP_CF_RAY' => 'x', 'HTTP_CF_CONNECTING_IP' => '190.1.2.3', 'REMOTE_ADDR' => '172.68.1.1' ] ) );
+		// 0.30.0: un CF-Ray falso desde una IP que no es de Cloudflare no cuenta como Cloudflare.
+		$this->assertNotSame( OriginLock::CLOUDFLARE_PROXY_IP, OriginLock::classify( [ 'HTTP_CF_RAY' => 'x', 'HTTP_CF_CONNECTING_IP' => '190.1.2.3', 'REMOTE_ADDR' => '203.0.113.9' ] ) );
+		$this->assertFalse( OriginLock::viaCloudflare( OriginLock::classify( [ 'HTTP_CF_RAY' => 'x', 'REMOTE_ADDR' => '10.0.0.1' ] ) ) );
 		// En CLI (pruebas) todo lo que no viene de Cloudflare es local.
 		$this->assertSame( OriginLock::LOCAL, OriginLock::classify( [ 'REMOTE_ADDR' => '8.8.8.8' ] ) );
 		$this->assertTrue( OriginLock::viaCloudflare( OriginLock::CLOUDFLARE_PROXY_IP ) );
@@ -226,8 +249,37 @@ final class ShieldFirewallTest extends TestCase {
 		$this->assertFalse( HtaccessWriter::hasBlock( $wp ) );
 		$block = HtaccessWriter::block();
 		$this->assertStringContainsString( 'Jeff Starr', $block, 'crédito al 8G' );
-		$this->assertStringContainsString( '!/wc-api/', $block );
+		$this->assertStringContainsString( '!^/(index\.php/)?wc-api/', $block, 'webhooks anclados a la raíz del sitio' );
+		$this->assertStringContainsString( '!^/(index\.php)?$ [NC]', $block, 'el query exime solo en la portada' );
+		$this->assertStringContainsString( '!(^|&)wc-api=[^&] [NC,OR]', $block, 'el query exime solo con valor' );
 		$this->assertSame( HtaccessWriter::block(), HtaccessWriter::withBlock( '' ) );
+	}
+
+	public function test_htaccess_patterns_cover_variants(): void {
+		$this->assertSame( '/', HtaccessWriter::homeRegex( '' ) );
+		$this->assertSame( '/tienda/', HtaccessWriter::homeRegex( '/tienda' ) );
+		$this->assertSame( '/a\.b/', HtaccessWriter::homeRegex( '/a.b/' ) );
+		$this->assertSame( '(/[A-Za-z0-9_-]+)?/', HtaccessWriter::homeRegex( '/con espacio/' ), 'ruta rara: patrón genérico' );
+		$lines   = explode( "\n", HtaccessWriter::block() );
+		$uploads = '#^wp-content/uploads/.*\.(php\d?|phtml|pht|phar|phps)(/|\.|$)#i';
+		$this->assertStringContainsString( 'RewriteRule ^wp-content/uploads/.*\.(php\d?|phtml|pht|phar|phps)(/|\.|$) - [F,NC,L]', HtaccessWriter::block() );
+		foreach ( [ 'wp-content/uploads/x.php', 'wp-content/uploads/2026/x.PHP5', 'wp-content/uploads/x.phps', 'wp-content/uploads/x.pht', 'wp-content/uploads/x.php.jpg', 'wp-content/uploads/x.php/', 'wp-content/uploads/x.phar' ] as $path ) {
+			$this->assertSame( 1, preg_match( $uploads, $path ), $path );
+		}
+		foreach ( [ 'wp-content/uploads/photo.jpg', 'wp-content/uploads/pharmacy.png', 'wp-content/uploads/phpstorm.png' ] as $path ) {
+			$this->assertSame( 0, preg_match( $uploads, $path ), $path );
+		}
+		$sql = null;
+		foreach ( $lines as $line ) {
+			if ( str_contains( $line, 'base64_' ) ) {
+				$sql = '#' . substr( $line, strlen( 'RewriteCond %{QUERY_STRING} ' ), -strlen( ' [NC,OR]' ) ) . '#i';
+			}
+		}
+		$this->assertNotNull( $sql );
+		foreach ( [ 'id=1+UNION+SELECT+1', 'id=1%20union%20all%20select', 'id=1/**/union/**/select/**/1', 'id=1%2f%2a%2a%2funion%2f%2a%2a%2fselect', 'id=1%09union%09select' ] as $query ) {
+			$this->assertSame( 1, preg_match( $sql, $query ), $query );
+		}
+		$this->assertSame( 0, preg_match( $sql, 's=union+de+selección' ), 'texto normal' );
 	}
 
 	public function test_cloudflare_access_detection(): void {

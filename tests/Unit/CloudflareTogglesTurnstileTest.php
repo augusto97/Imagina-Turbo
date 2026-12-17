@@ -333,6 +333,32 @@ final class CloudflareTogglesTurnstileTest extends TestCase {
 		$this->assertSame( 'invalid-input-secret', $why );
 	}
 
+	public function test_turnstile_checks_the_hostname(): void {
+		$reply = [
+			'success'  => true,
+			'action'   => 'login',
+			'hostname' => 'www.tienda.com',
+		];
+		$this->assertTrue( Turnstile::judge( $reply, 'login', null, 'tienda.com' )['ok'] );
+		$this->assertTrue( Turnstile::judge( $reply, 'login', null, 'WWW.Tienda.com:443' )['ok'] );
+		$this->assertTrue( Turnstile::judge( $reply, 'login' )['ok'], 'sin host no se compara' );
+		$this->assertSame( 'invalid', Turnstile::judge( $reply, 'login', null, 'otra.com' )['code'] );
+		$this->assertTrue( Turnstile::judge( [ 'hostname' => 'example.com' ] + $reply, 'login', null, 'tienda.com' )['ok'], 'claves de prueba' );
+	}
+
+	public function test_turnstile_lost_password_from_admin_and_check_before_hash(): void {
+		$this->boot( [ 'lostpassword' => true ] );
+		Functions\when( 'is_user_logged_in' )->justReturn( true );
+		Functions\when( 'current_user_can' )->justReturn( true );
+		$lost = new \WP_Error();
+		TurnstileModule::checkLostPassword( $lost );
+		$this->assertFalse( $lost->has_errors() );
+		$this->assertCount( 0, $this->requests );
+		// Un error previo (usuario que no existe) no llega al hash: se deja como está.
+		$error = new \WP_Error( 'invalid_username', 'x' );
+		$this->assertSame( $error, TurnstileModule::checkCoreLoginUser( $error ) );
+	}
+
 	public function test_turnstile_verify_fails_open_without_cloudflare(): void {
 		$ts = $this->turnstile();
 		$this->assertSame( 'missing', $ts->verify( ' ', 'login', '1.2.3.4' )['code'] );
@@ -353,11 +379,22 @@ final class CloudflareTogglesTurnstileTest extends TestCase {
 
 		// Otro paso del mismo envío (PayPal Payments valida y después envía): hasta tres usos sin volver
 		// a Cloudflare, que lo rechazaría como duplicado. El cuarto, no.
-		$this->assertTrue( $ts->verify( 'tok', 'login', '' )['ok'] );
-		$this->assertTrue( $ts->verify( 'tok', 'login', '' )['ok'] );
+		$this->assertTrue( $ts->verify( 'tok', 'login', '203.0.113.9' )['ok'] );
+		$this->assertTrue( $ts->verify( 'tok', 'login', '203.0.113.9' )['ok'] );
 		$this->assertCount( 1, $this->requests );
-		$this->assertSame( 'expired', $ts->verify( 'tok', 'login', '' )['code'] );
+		$this->assertSame( 'expired', $ts->verify( 'tok', 'login', '203.0.113.9' )['code'] );
 		$this->assertCount( 1, $this->requests );
+		// 0.30.0: desde otra IP, el token aprobado no vale sin pasar otra vez por Cloudflare.
+		$this->responses[] = [
+			200,
+			[
+				'success'     => false,
+				'error-codes' => [ 'timeout-or-duplicate' ],
+			],
+		];
+		$this->assertSame( 'expired', $ts->verify( 'tok', 'login', '198.51.100.7' )['code'] );
+		$this->assertCount( 2, $this->requests );
+		array_pop( $this->requests );
 
 		$this->responses[] = new \WP_Error( 'http_request_failed', 'timeout' );
 		$this->assertSame(
@@ -456,7 +493,8 @@ final class CloudflareTogglesTurnstileTest extends TestCase {
 				'action'  => 'lostpassword',
 			],
 		];
-		$lost                      = new \WP_Error();
+		Functions\when( 'is_user_logged_in' )->justReturn( false );
+		$lost = new \WP_Error();
 		TurnstileModule::checkLostPassword( $lost );
 		TurnstileModule::checkLostPassword( $lost );
 		$this->assertFalse( $lost->has_errors() );

@@ -62,10 +62,14 @@ final class FirewallTemplates {
 	 */
 	private readonly array $opts;
 
+	/** @var list<string> IPs públicas del propio servidor (0.30.0): sus llamadas a sí mismo no se bloquean por país. */
+	private readonly array $ownIps;
+
 	/**
 	 * @param array<string, bool> $enabled   Reglas activadas (exploits, surface, bots, facets, countries).
 	 * @param array<string, int>  $challenge Desde cuándo cada ref está en desafío (para pasar a block).
 	 * @param array<mixed>        $custom    Ajustes manuales (firewall_custom, 0.23.0).
+	 * @param array<mixed>        $ownIps    IPs del servidor (la prueba de peticiones a sí mismo).
 	 */
 	public function __construct(
 		private readonly SiteContext $site,
@@ -77,8 +81,10 @@ final class FirewallTemplates {
 		private readonly bool $facetViews = true,
 		private readonly bool $facetAll = false,
 		array $custom = [],
+		array $ownIps = [],
 	) {
-		$this->opts = EdgeOptions::firewall( $custom );
+		$this->opts   = EdgeOptions::firewall( $custom );
+		$this->ownIps = array_values( array_filter( $ownIps, static fn( mixed $ip ): bool => is_string( $ip ) && false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) );
 	}
 
 	/**
@@ -182,16 +188,22 @@ final class FirewallTemplates {
 	public function countriesExpression(): string {
 		$set = '{' . implode( ' ', array_map( [ Templates::class, 'quote' ], [] === $this->opts['countries'] ? [ 'XX' ] : $this->opts['countries'] ) ) . '}';
 		$geo = 'others' === $this->opts['country_mode'] ? 'not ip.src.country in ' . $set : 'ip.src.country in ' . $set;
-		return $this->wrap( [ '(' . $geo . ' and not cf.client.bot)' ] );
+		// 0.30.0: el cron y las llamadas del propio servidor (recalentado, Action Scheduler) siempre pasan:
+		// un servidor en Alemania con «solo Colombia» dejaba de ejecutar sus tareas.
+		$skip = [ 'cf.client.bot', 'http.request.uri.path eq ' . Templates::quote( rtrim( $this->site->homePath, '/' ) . '/wp-cron.php' ) ];
+		if ( [] !== $this->ownIps ) {
+			$skip[] = 'ip.src in {' . implode( ' ', $this->ownIps ) . '}';
+		}
+		return $this->wrap( [ '(' . $geo . ' and not (' . implode( ' or ', $skip ) . '))' ] );
 	}
 
 	private function countriesDescription(): string {
 		$list = [] === $this->opts['countries'] ? '—' : implode( ', ', $this->opts['countries'] );
 		return 'others' === $this->opts['country_mode']
 			/* translators: %s: códigos de país. */
-			? sprintf( __( 'Visitas desde cualquier país salvo %s. Google, Bing y los demás bots verificados siempre pasan.', 'imagina-turbo' ), $list )
+			? sprintf( __( 'Visitas desde cualquier país salvo %s. Google, Bing y los demás bots verificados siempre pasan, igual que el cron y las llamadas del propio servidor.', 'imagina-turbo' ), $list )
 			/* translators: %s: códigos de país. */
-			: sprintf( __( 'Visitas desde %s. Google, Bing y los demás bots verificados siempre pasan.', 'imagina-turbo' ), $list );
+			: sprintf( __( 'Visitas desde %s. Google, Bing y los demás bots verificados siempre pasan, igual que el cron y las llamadas del propio servidor.', 'imagina-turbo' ), $list );
 	}
 
 	/**
@@ -241,6 +253,11 @@ final class FirewallTemplates {
 			$lq . ' contains "base64_"',
 			$lq . ' contains "union select"',
 			$lq . ' contains "union+select"',
+			// 0.30.0: con ALL y con comentarios en medio (union/**/select).
+			$lq . ' contains "union all select"',
+			$lq . ' contains "union+all+select"',
+			$lq . ' contains "union/*"',
+			$lq . ' contains "*/select"',
 			$lq . ' contains "<script"',
 			$lq . ' contains "eval("',
 			$q . ' contains "GLOBALS="',
@@ -260,8 +277,10 @@ final class FirewallTemplates {
 	public function surfaceExpression(): string {
 		$home  = rtrim( $this->site->homePath, '/' );
 		$parts = [
-			sprintf( '(http.request.uri.path eq %s and http.request.uri.query contains "author=")', Templates::quote( $home . '/' ) ),
-			sprintf( '(starts_with(http.request.uri.path, %s) and http.request.uri.path.extension in {"php" "phtml" "phar"})', Templates::quote( $home . '/wp-content/uploads/' ) ),
+			// ?author=N en la portada (también /index.php y con el nombre escapado, %61uthor=1).
+			sprintf( '(http.request.uri.path in {%1$s %2$s} and (starts_with(lower(url_decode(http.request.uri.query)), "author=") or lower(url_decode(http.request.uri.query)) contains "&author="))', Templates::quote( $home . '/' ), Templates::quote( $home . '/index.php' ) ),
+			// PHP en uploads con cualquier variante (0.30.0): x.php5, x.php.jpg, x.php/ y mayúsculas.
+			sprintf( '(starts_with(lower(http.request.uri.path), %s) and (lower(http.request.uri.path) contains ".php" or http.request.uri.path.extension in {"phtml" "pht" "phar" "phps"}))', Templates::quote( strtolower( $home ) . '/wp-content/uploads/' ) ),
 			sprintf( 'http.request.uri.path in {%s %s}', Templates::quote( $home . '/readme.html' ), Templates::quote( $home . '/license.txt' ) ),
 			'http.request.uri.path contains "/wp-config."',
 		];
@@ -315,7 +334,15 @@ final class FirewallTemplates {
 	 */
 	public function rateLimitRule( string $ref ): Rule {
 		$home  = rtrim( $this->site->homePath, '/' );
-		$paths = [ $home . '/wp-login.php', $home . '/' . trim( $this->site->restPrefix, '/' ) . '/wc/store/v1/checkout' ];
+		$rest  = trim( $this->site->restPrefix, '/' );
+		$paths = [ $home . '/wp-login.php' ];
+		// 0.30.0: también la ruta sin versión de la Store API y con /index.php delante (llegan al mismo
+		// checkout y antes no contaban).
+		foreach ( [ '', '/index.php' ] as $index ) {
+			foreach ( [ 'v1/', '' ] as $version ) {
+				$paths[] = $home . $index . '/' . $rest . '/wc/store/' . $version . 'checkout';
+			}
+		}
 		foreach ( $this->site->paths['login'] ?? [] as $login ) {
 			$paths[] = $home . '/' . trim( $login, '/' );
 		}
@@ -323,13 +350,19 @@ final class FirewallTemplates {
 		foreach ( $this->opts['rl_paths'] as $path ) {
 			$paths[] = $path;
 		}
+		// Con la barra final también: /wp-login.php/ ejecuta el mismo archivo.
+		foreach ( $paths as $path ) {
+			if ( ! str_ends_with( $path, '/' ) ) {
+				$paths[] = $path . '/';
+			}
+		}
 		$paths  = array_values( array_unique( $paths ) );
 		$byPath = 'http.request.uri.path in {' . implode( ' ', array_map( [ Templates::class, 'quote' ], $paths ) ) . '}';
 		$free   = 'free' === $this->limits->plan();
 		$values = $this->rateLimitValues();
 		$expr   = $free
 			? '(' . $byPath . ')'
-			: sprintf( '(http.host eq %1$s and (%2$s or (http.request.uri.path eq %3$s and http.request.uri.query contains "wc-ajax=checkout")))', Templates::quote( $this->site->host ), $byPath, Templates::quote( $home . '/' ) );
+			: sprintf( '(%1$s and (%2$s or (http.request.uri.path in {%3$s %4$s} and (http.request.uri.query contains "wc-ajax=checkout" or http.request.uri.query contains "rest_route=/wc/store"))))', $this->hostMatch(), $byPath, Templates::quote( $home . '/' ), Templates::quote( $home . '/index.php' ) );
 		// Las IPs de las excepciones, solo donde el plan deja mirar la IP en esta fase (Business+).
 		if ( $values['ip'] && [] !== $this->opts['allow_ips'] ) {
 			$expr = '(' . $expr . ' and not ip.src in {' . implode( ' ', $this->opts['allow_ips'] ) . '})';
@@ -357,7 +390,17 @@ final class FirewallTemplates {
 	 * @param list<string> $parts Condiciones.
 	 */
 	private function wrap( array $parts ): string {
-		return sprintf( '(http.host eq %1$s and not %2$s and (%3$s))', Templates::quote( $this->site->host ), $this->excluded(), implode( ' or ', $parts ) );
+		return sprintf( '(%1$s and not %2$s and (%3$s))', $this->hostMatch(), $this->excluded(), implode( ' or ', $parts ) );
+	}
+
+	/**
+	 * El host del sitio y su variante con o sin www (0.30.0): si las dos llegan al mismo servidor,
+	 * www.sitio.com se saltaba todas las reglas.
+	 */
+	private function hostMatch(): string {
+		$host = $this->site->host;
+		$alt  = str_starts_with( $host, 'www.' ) ? substr( $host, 4 ) : 'www.' . $host;
+		return sprintf( 'http.host in {%1$s %2$s}', Templates::quote( $host ), Templates::quote( $alt ) );
 	}
 
 	/**
@@ -370,7 +413,7 @@ final class FirewallTemplates {
 			$parts[] = 'ip.src in {' . implode( ' ', $this->opts['allow_ips'] ) . '}';
 		}
 		foreach ( $this->opts['allow_paths'] as $path ) {
-			$parts[] = sprintf( '(http.request.uri.path eq %1$s or starts_with(http.request.uri.path, %2$s))', Templates::quote( $path ), Templates::quote( $path . '/' ) );
+			$parts[] = sprintf( '(%3$s and (http.request.uri.path eq %1$s or starts_with(http.request.uri.path, %2$s)))', Templates::quote( $path ), Templates::quote( $path . '/' ), self::safePath() );
 		}
 		$webhooks = $this->webhooks();
 		return [] === $parts ? $webhooks : '(' . substr( $webhooks, 1, -1 ) . ' or ' . implode( ' or ', $parts ) . ')';
@@ -378,19 +421,38 @@ final class FirewallTemplates {
 
 	/**
 	 * Webhooks y APIs de pasarelas (matriz: requires.webhook_paths, más /wc-api/ y ?wc-api=).
+	 *
+	 * Exactas desde 0.30.0: antes bastaba con que el query contuviera "wc-api=" en cualquier ruta, así
+	 * que /xmlrpc.php?xwc-api=1 se saltaba todas las reglas. Ahora:
+	 * - el query solo cuenta en la portada (donde WooCommerce atiende ?wc-api= con enlaces simples) y
+	 *   con un valor no vacío (http.request.uri.args, todos los planes);
+	 * - las rutas no pueden llevar ".." ni "%" (sin normalizar, /wc-api/../xmlrpc.php empezaría por
+	 *   /wc-api/). Ningún webhook real los usa.
 	 */
 	public function webhooks(): string {
 		$home  = rtrim( $this->site->homePath, '/' );
-		$parts = [
+		$paths = [
 			'starts_with(http.request.uri.path, ' . Templates::quote( $home . '/wc-api/' ) . ')',
-			'http.request.uri.query contains "wc-api="',
+			'starts_with(http.request.uri.path, ' . Templates::quote( $home . '/index.php/wc-api/' ) . ')',
 		];
 		foreach ( $this->site->webhookPaths as $path ) {
 			$path = '/' . ltrim( $path, '/' );
-			if ( 1 === preg_match( '#^/[A-Za-z0-9_\-./]{1,120}$#', $path ) ) {
-				$parts[] = 'starts_with(http.request.uri.path, ' . Templates::quote( $home . $path ) . ')';
+			if ( 1 === preg_match( '#^/[A-Za-z0-9_\-./]{1,120}$#', $path ) && ! str_contains( $path, '..' ) ) {
+				$paths[] = 'starts_with(http.request.uri.path, ' . Templates::quote( $home . $path ) . ')';
 			}
 		}
-		return '(' . implode( ' or ', array_values( array_unique( $parts ) ) ) . ')';
+		$query = sprintf(
+			'(http.request.uri.path in {%1$s %2$s} and any(http.request.uri.args["wc-api"][*] ne ""))',
+			Templates::quote( $home . '/' ),
+			Templates::quote( $home . '/index.php' )
+		);
+		return '((' . self::safePath() . ' and (' . implode( ' or ', array_values( array_unique( $paths ) ) ) . ')) or ' . $query . ')';
+	}
+
+	/**
+	 * Ruta sin segmentos ".." ni escapes: condición de toda exención por ruta.
+	 */
+	private static function safePath(): string {
+		return 'not http.request.uri.path contains ".." and not http.request.uri.path contains "%"';
 	}
 }

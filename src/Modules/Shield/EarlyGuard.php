@@ -21,7 +21,10 @@
  *   afectadas.
  *
  * "Sin sesión" se decide por la presencia de la cookie wordpress_logged_in_: la sesión real todavía no
- * se puede validar aquí, así que un visitante con esa cookie conserva el comportamiento del core.
+ * se puede validar aquí, así que un visitante con esa cookie conserva el comportamiento del core. Desde
+ * 0.30.0 esto es solo el camino rápido: ShieldModule repite la comprobación ya con WordPress cargado
+ * (is_user_logged_in), así que una cookie inventada o una cabecera Authorization falsa no sirven para
+ * enumerar usuarios.
  *
  * @package ImaginaTurbo
  */
@@ -46,9 +49,10 @@ final class EarlyGuard {
 	 * @param array<mixed>         $get     $_GET.
 	 * @param array<mixed>         $cookies $_COOKIE.
 	 * @param array<mixed>         $server  $_SERVER.
+	 * @param array<mixed>         $post    $_POST (author y rest_route también llegan por POST).
 	 * @return array{status: int, headers: list<string>, body: string, reason: string}|null
 	 */
-	public static function decide( RequestType $type, string $path, string $restPrefix, array $shield, array $get, array $cookies, array $server ): ?array {
+	public static function decide( RequestType $type, string $path, string $restPrefix, array $shield, array $get, array $cookies, array $server, array $post = [] ): ?array {
 		if ( RequestType::StaticMiss === $type && true === ( $shield['static'] ?? false ) ) {
 			return [
 				'status'  => 404,
@@ -60,8 +64,14 @@ final class EarlyGuard {
 
 		$loggedIn = self::hasLoginCookie( $cookies );
 
-		// También con ?wc-ajax= (0.21.2): sin WooCommerce, WordPress resuelve ?author=1 igual.
-		if ( in_array( $type, [ RequestType::FrontendHtml, RequestType::WcAjax ], true ) && true === ( $shield['author'] ?? false ) && ! $loggedIn && isset( $get['author'] ) && is_scalar( $get['author'] ) && 1 === preg_match( '/^\s*\d+\s*$/', (string) $get['author'] ) ) {
+		// También con ?wc-ajax= (0.21.2): sin WooCommerce, WordPress resuelve ?author=1 igual. Y por POST a
+		// una página (0.30.0): WordPress toma author de $_POST. Cualquier dígito cuenta: WP_Query convierte
+		// "1abc", "1," o " 1" en el usuario 1.
+		$authorTypes = [ RequestType::FrontendHtml, RequestType::WcAjax ];
+		if ( RequestType::Other === $type && ! str_ends_with( $path, '.php' ) ) {
+			$authorTypes[] = RequestType::Other;
+		}
+		if ( in_array( $type, $authorTypes, true ) && true === ( $shield['author'] ?? false ) && ! $loggedIn && self::authorQuery( $get, $post ) ) {
 			return [
 				'status'  => 404,
 				'headers' => [ 'Content-Type: text/plain; charset=utf-8', 'Cache-Control: no-store', 'X-Robots-Tag: noindex' ],
@@ -101,7 +111,7 @@ final class EarlyGuard {
 
 		// Cualquier tipo (0.21.2): /?wc-ajax=x&rest_route=/wp/v2/users llega como WcAjax y WordPress la
 		// sirve igual en parse_request.
-		if ( in_array( $type, [ RequestType::Rest, RequestType::WcAjax, RequestType::FrontendHtml ], true ) && true === ( $shield['rest_users'] ?? false ) && ! $loggedIn && ! self::hasCredentials( $server ) && self::isUsersRoute( $path, $restPrefix, $get ) ) {
+		if ( in_array( $type, [ RequestType::Rest, RequestType::WcAjax, RequestType::FrontendHtml ], true ) && true === ( $shield['rest_users'] ?? false ) && ! $loggedIn && ! self::hasCredentials( $server ) && self::isUsersRoute( $path, $restPrefix, $get, $post ) ) {
 			return [
 				'status'  => 401,
 				'headers' => [ 'Content-Type: application/json; charset=utf-8', 'Cache-Control: no-store' ],
@@ -157,18 +167,43 @@ final class EarlyGuard {
 	}
 
 	/**
-	 * /wp-json/wp/v2/users… o ?rest_route=/wp/v2/users…
+	 * ?author= con algo que WP_Query convierte en un usuario (cualquier dígito), por GET o POST. Un valor
+	 * que no es texto (author[]=1) también cuenta.
 	 *
-	 * @param array<mixed> $get $_GET.
+	 * @param array<mixed> $get  $_GET.
+	 * @param array<mixed> $post $_POST.
 	 */
-	public static function isUsersRoute( string $path, string $restPrefix, array $get ): bool {
-		$base = '/' . trim( $restPrefix, '/' ) . '/wp/v2/users';
-		// También detrás de un prefijo de idioma (/en/wp-json/wp/v2/users).
-		if ( 1 === preg_match( '#^(/[a-z]{2}(?:[-_][a-z]{2})?)?' . preg_quote( $base, '#' ) . '#', strtolower( $path ) ) ) {
+	public static function authorQuery( array $get, array $post = [] ): bool {
+		foreach ( [ $get, $post ] as $source ) {
+			if ( ! isset( $source['author'] ) ) {
+				continue;
+			}
+			if ( ! is_scalar( $source['author'] ) || 1 === preg_match( '/\d/', (string) $source['author'] ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * /wp-json/wp/v2/users… o rest_route=/wp/v2/users… (GET o POST). En cualquier parte de la ruta desde
+	 * 0.30.0: detrás de un idioma (/en/wp-json/…) o de index.php (/index.php/wp-json/…). WordPress compara
+	 * las rutas sin distinguir mayúsculas.
+	 *
+	 * @param array<mixed> $get  $_GET.
+	 * @param array<mixed> $post $_POST.
+	 */
+	public static function isUsersRoute( string $path, string $restPrefix, array $get, array $post = [] ): bool {
+		if ( str_contains( strtolower( $path ), '/' . strtolower( trim( $restPrefix, '/' ) ) . '/wp/v2/users' ) ) {
 			return true;
 		}
-		$route = $get['rest_route'] ?? null;
-		return is_string( $route ) && str_starts_with( strtolower( '/' . ltrim( $route, '/' ) ), '/wp/v2/users' );
+		foreach ( [ $get, $post ] as $source ) {
+			$route = $source['rest_route'] ?? null;
+			if ( is_string( $route ) && str_contains( strtolower( '/' . ltrim( $route, '/' ) ), '/wp/v2/users' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Filtros que no empiezan por filter_ (WooCommerce y WoodMart), con el grupo al que pertenecen. */

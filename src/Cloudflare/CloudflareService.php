@@ -11,6 +11,7 @@ declare(strict_types=1);
 
 namespace ImaginaTurbo\Cloudflare;
 
+use ImaginaTurbo\Core\Environment\HostingProfile;
 use ImaginaTurbo\Core\Events\EventLog;
 use ImaginaTurbo\Repository\SnapshotRepository;
 
@@ -379,7 +380,8 @@ final class CloudflareService {
 				null,
 				false !== ( $this->firewall['views'] ?? true ),
 				true === ( $this->firewall['all'] ?? false ),
-				is_array( $this->firewall['custom'] ?? null ) ? $this->firewall['custom'] : []
+				is_array( $this->firewall['custom'] ?? null ) ? $this->firewall['custom'] : [],
+				self::ownIps()
 			);
 			$rules    = array_merge( $rules, $firewall->rules() );
 			if ( 'free' === $limits->plan() ) {
@@ -788,6 +790,18 @@ final class CloudflareService {
 		);
 	}
 
+	/**
+	 * IP pública del servidor, según la última prueba de peticiones a sí mismo (estable entre el admin,
+	 * el cron y WP-CLI, a diferencia de SERVER_ADDR).
+	 *
+	 * @return list<string>
+	 */
+	private static function ownIps(): array {
+		$report = get_option( HostingProfile::LOOPBACK_OPTION, [] );
+		$ip     = is_array( $report ) && is_string( $report['server_ip'] ?? null ) ? $report['server_ip'] : '';
+		return false !== filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ? [ $ip ] : [];
+	}
+
 	private function applier(): Applier {
 		return new Applier( $this->client, $this->state->zoneId(), $this->site->refPrefix, $this->inspector(), $this->snapshots, $this->state, $this->events );
 	}
@@ -820,7 +834,7 @@ final class CloudflareService {
 			[
 				'permissionGroupKeys' => (string) wp_json_encode( $keys ),
 				'accountId'           => '*',
-				'zoneId'              => 'all',
+				// 0.30.0: sin "todas las zonas" prellenado; el token se limita a la zona de este sitio.
 				'name'                => 'Imagina Turbo',
 			],
 			'',

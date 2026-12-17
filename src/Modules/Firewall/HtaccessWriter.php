@@ -11,7 +11,7 @@
  *   portada, una página de producto y /wp-json/: si alguna no responde 200, se restaura el respaldo.
  * - OpenLiteSpeed solo interpreta las reglas de reescritura del .htaccess y puede necesitar reiniciar
  *   el servidor para leerlas: ahí son opcionales y la protección principal es Cloudflare + CrowdSec.
- * - Webhooks de pasarelas (/wc-api/, ?wc-api=) quedan fuera de las reglas de query.
+ * - Webhooks de pasarelas (/wc-api/, ?wc-api= en la portada) quedan fuera de las reglas de query.
  *
  * @package ImaginaTurbo
  */
@@ -45,6 +45,8 @@ final class HtaccessWriter {
 	 * Bloque de reglas (mod_rewrite).
 	 */
 	public static function block(): string {
+		$home  = self::homeRegex();
+		$sep   = '([+\s]|%20|%09|%0a|/\*.*?\*/|%2f%2a.*?%2a%2f)+';
 		$lines = [
 			self::BEGIN,
 			'# Patrones inspirados en el firewall 8G de Jeff Starr (perishablepress.com). No editar: Imagina Turbo reescribe este bloque.',
@@ -52,22 +54,44 @@ final class HtaccessWriter {
 			'RewriteEngine On',
 			'RewriteCond %{REQUEST_METHOD} ^(TRACE|TRACK|DEBUG)$ [NC]',
 			'RewriteRule .* - [F,L]',
-			'RewriteCond %{REQUEST_URI} !/wc-api/ [NC]',
-			'RewriteCond %{QUERY_STRING} !(^|&)wc-api= [NC]',
+			// Webhooks (0.30.0): la ruta /wc-api/ desde la raíz del sitio y el query ?wc-api= solo en la
+			// portada y con valor. Antes /x/wc-api/?q=<script> o ?wc-api=&q=../ se saltaban las reglas de
+			// query.
+			'RewriteCond %{REQUEST_URI} !^' . $home . '(index\.php/)?wc-api/ [NC]',
+			'RewriteCond %{QUERY_STRING} !(^|&)wc-api=[^&] [NC,OR]',
+			'RewriteCond %{REQUEST_URI} !^' . $home . '(index\.php)?$ [NC]',
 			'RewriteCond %{QUERY_STRING} (\.\./|\.\.%2f|%2e%2e) [NC,OR]',
-			'RewriteCond %{QUERY_STRING} (base64_(en|de)code|union(\+|%20|\s)+(all(\+|%20|\s)+)?select) [NC,OR]',
+			// UNION SELECT también con comentarios o tabuladores en medio (0.30.0).
+			'RewriteCond %{QUERY_STRING} (base64_(en|de)code|union' . $sep . '(all' . $sep . ')?select) [NC,OR]',
 			'RewriteCond %{QUERY_STRING} (<|%3c)script [NC,OR]',
 			'RewriteCond %{QUERY_STRING} (^|&)(GLOBALS|_REQUEST)(=|\[|%3d|%5b) [OR]',
 			'RewriteCond %{QUERY_STRING} (/etc/passwd|eval\(|eval%28) [NC]',
 			'RewriteRule .* - [F,L]',
 			'RewriteCond %{REQUEST_URI} (/\.git(/|$)|/\.env|/vendor/phpunit/|phpinfo\.php$|\.(sql|bak)$|/wp-config\.) [NC]',
 			'RewriteRule .* - [F,L]',
-			'RewriteRule ^wp-content/uploads/.*\.(php|phtml|phar)$ - [F,NC,L]',
+			// PHP en uploads con cualquier variante (0.30.0): x.php5, x.phps, x.pht, x.php.jpg y x.php/.
+			'RewriteRule ^wp-content/uploads/.*\.(php\d?|phtml|pht|phar|phps)(/|\.|$) - [F,NC,L]',
 			'RewriteRule ^(readme\.html|license\.txt)$ - [F,NC,L]',
 			'</IfModule>',
 			self::END,
 		];
 		return implode( "\n", $lines ) . "\n";
+	}
+
+	/**
+	 * Ruta de la portada como expresión regular ("/" o "/tienda/"). Sin WordPress o con caracteres raros
+	 * en la ruta, una carpeta cualquiera.
+	 */
+	public static function homeRegex( ?string $home = null ): string {
+		if ( null === $home ) {
+			$home = function_exists( 'home_url' ) && function_exists( 'wp_parse_url' ) ? (string) wp_parse_url( home_url( '/' ), PHP_URL_PATH ) : '';
+		}
+		$home = '/' . trim( $home, '/' ) . '/';
+		$home = '//' === $home ? '/' : $home;
+		if ( 1 !== preg_match( '#^/([A-Za-z0-9_.-]+/)*$#', $home ) ) {
+			return '(/[A-Za-z0-9_-]+)?/';
+		}
+		return str_replace( '.', '\.', $home );
 	}
 
 	/**
@@ -106,7 +130,9 @@ final class HtaccessWriter {
 	}
 
 	/**
-	 * @return array{exists: bool, writable: bool, active: bool, backup_at: int}
+	 * Outdated (0.30.0): el archivo tiene el bloque de una versión anterior; aplicar lo reescribe.
+	 *
+	 * @return array{exists: bool, writable: bool, active: bool, outdated: bool, backup_at: int}
 	 */
 	public function status(): array {
 		$exists  = is_file( $this->file );
@@ -116,6 +142,7 @@ final class HtaccessWriter {
 			'exists'    => $exists,
 			'writable'  => $exists ? wp_is_writable( $this->file ) : wp_is_writable( dirname( $this->file ) ),
 			'active'    => self::hasBlock( $content ),
+			'outdated'  => self::hasBlock( $content ) && ! str_contains( $content, self::block() ),
 			'backup_at' => is_array( $backup ) && is_int( $backup['at'] ?? null ) ? $backup['at'] : 0,
 		];
 	}

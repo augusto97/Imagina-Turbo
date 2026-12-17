@@ -132,6 +132,10 @@ final class Tools {
 		'inspect_assets'         => [ 20, 300 ],
 		'propose_asset_rule'     => [ 10, 3600 ],
 		'withdraw_asset_rule'    => [ 20, 3600 ],
+		// 0.30.0: lecturas que consultan la API de Cloudflare o recorren la biblioteca de medios.
+		'get_area'               => [ 30, 300 ],
+		'get_image_audit'        => [ 10, 300 ],
+		'get_platform_audit'     => [ 20, 300 ],
 	];
 
 	public function __construct( private readonly EventLog $events, private readonly ChangeSet $changes ) {

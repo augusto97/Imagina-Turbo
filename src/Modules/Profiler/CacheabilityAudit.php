@@ -189,11 +189,12 @@ final class CacheabilityAudit {
 	 */
 	private static function requestArgs(): array {
 		return [
-			'timeout'     => 10,
-			'redirection' => 3,
-			'cookies'     => [],
-			'headers'     => [ 'User-Agent' => 'ImaginaTurbo-Audit/1.0' ],
-			'sslverify'   => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
+			'timeout'            => 10,
+			'redirection'        => 3,
+			'reject_unsafe_urls' => true,
+			'cookies'            => [],
+			'headers'            => [ 'User-Agent' => 'ImaginaTurbo-Audit/1.0' ],
+			'sslverify'          => (bool) apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- filtro del core para loopback.
 		];
 	}
 

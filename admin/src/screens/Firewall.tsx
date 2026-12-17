@@ -505,8 +505,15 @@ function HtaccessCard( { status }: { status: FirewallStatus } ) {
 					<summary className="itb:cursor-pointer itb:text-zinc-600">{ __( 'Ver las reglas' ) }</summary>
 					<pre className="itb:mt-1 itb:max-h-64 itb:overflow-auto itb:rounded itb:bg-zinc-50 itb:p-2 itb:text-[11px]">{ h.block }</pre>
 				</details>
+				{ h.applicable && h.outdated && <Notice level="warning">{ __( 'Las reglas escritas son de una versión anterior. Vuelve a escribirlas para tomar las correcciones de seguridad.' ) }</Notice> }
 				{ h.applicable && (
 					<div className="itb:flex itb:flex-wrap itb:gap-2">
+						{ h.outdated && (
+							<Button size="sm" disabled={ ! h.writable || action.isPending } onClick={ () => setTarget( 'apply' ) }>
+								<FileCode aria-hidden />
+								{ __( 'Actualizar las reglas' ) }
+							</Button>
+						) }
 						<Button size="sm" variant="outline" disabled={ ! h.writable || action.isPending } onClick={ () => setTarget( h.active ? 'remove' : 'apply' ) }>
 							<FileCode aria-hidden />
 							{ h.active ? __( 'Quitar las reglas' ) : __( 'Escribir las reglas' ) }

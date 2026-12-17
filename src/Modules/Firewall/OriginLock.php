@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace ImaginaTurbo\Modules\Firewall;
 
+use ImaginaTurbo\Modules\Rum\RumCollector;
+
 /**
  * Clasificación y resumen.
  */
@@ -40,7 +42,14 @@ final class OriginLock {
 		$remote = is_string( $server['REMOTE_ADDR'] ?? null ) ? $server['REMOTE_ADDR'] : '';
 		if ( isset( $server['HTTP_CF_RAY'] ) ) {
 			$visitor = is_string( $server['HTTP_CF_CONNECTING_IP'] ?? null ) ? trim( $server['HTTP_CF_CONNECTING_IP'] ) : '';
-			return '' !== $visitor && $visitor === $remote ? self::CLOUDFLARE : self::CLOUDFLARE_PROXY_IP;
+			if ( '' !== $visitor && $visitor === $remote ) {
+				return self::CLOUDFLARE;
+			}
+			// 0.30.0: un CF-Ray desde una IP que no es de Cloudflare es un encabezado falso (un acceso directo
+			// que se hace pasar por Cloudflare), no el proxy sin la IP real.
+			if ( RumCollector::fromCloudflare( $remote ) ) {
+				return self::CLOUDFLARE_PROXY_IP;
+			}
 		}
 		if ( 'cli' === PHP_SAPI || '' === $remote ) {
 			return self::LOCAL;

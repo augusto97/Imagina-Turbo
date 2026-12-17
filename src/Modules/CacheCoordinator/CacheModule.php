@@ -45,13 +45,12 @@ final class CacheModule implements ModuleInterface {
 			$bypass = Runtime::$config?->get( 'bypass_cookies', [] );
 			// Quien tiene carrito nunca genera la copia que se guarda (su HTML puede llevar sus productos en el
 			// mini-carrito). Con WooCart sí puede RECIBIR páginas cacheadas: eso lo decide la regla del edge.
-			$cart = Runtime::$config?->get( 'cart_cookies', [] );
-			$vary = Runtime::$config?->get( 'vary_cookies', [] );
-			// Una cookie de variación (moneda, idioma) o de carrito se trata como bypass en el edge. Con
+			$cart    = Runtime::$config?->get( 'cart_cookies', [] );
+			$cookies = array_values( array_filter( array_merge( is_array( $bypass ) ? $bypass : [], is_array( $cart ) ? $cart : [] ), 'is_string' ) );
+			// Una cookie de variación (moneda, tienda, idioma) solo impide guardar en el edge (0.31.0): la copia
+			// del servidor la separa su plugin de caché y sigue llevando tags y refresco de nonces. Con
 			// variantes en el edge (0.18.0) las de nombre exacto van en la llave: ya no lo impiden.
-			$vary    = is_array( $vary ) ? array_values( array_filter( $vary, 'is_string' ) ) : [];
-			$vary    = $settings['edge_variants'] ? array_values( array_filter( $vary, static fn( string $c ): bool => 1 !== preg_match( '/^[A-Za-z0-9_\-.]{2,80}$/', $c ) ) ) : $vary;
-			$cookies = array_values( array_filter( array_merge( is_array( $bypass ) ? $bypass : [], is_array( $cart ) ? $cart : [], $vary ), 'is_string' ) );
+			$vary = self::edgeVaryCookies( Runtime::$config?->get( 'vary_cookies', [] ), $settings['edge_variants'] );
 
 			$onCacheable = null;
 			if ( RequestType::FrontendHtml === $type && $settings['nonce_refresh'] ) {
@@ -60,7 +59,7 @@ final class CacheModule implements ModuleInterface {
 				};
 			}
 			$cartCookies = array_values( array_filter( is_array( $cart ) ? $cart : [], 'is_string' ) );
-			( new HeaderEmitter( $settings, $cookies, $container->get( TagBuilder::class ), $container->get( CacheAdapter::class ), $request, $onCacheable, $cartCookies ) )->register();
+			( new HeaderEmitter( $settings, $cookies, $container->get( TagBuilder::class ), $container->get( CacheAdapter::class ), $request, $onCacheable, $cartCookies, $vary ) )->register();
 		}
 
 		// Caché de fragmentos (0.17.0): menús en las páginas que se renderizan; la generación se invalida
@@ -100,6 +99,28 @@ final class CacheModule implements ModuleInterface {
 		if ( $adapter instanceof WpRocketAdapter && in_array( $type, [ RequestType::Admin, RequestType::AdminAjax, RequestType::Cron, RequestType::Cli ], true ) ) {
 			$adapter->registerHtaccess();
 		}
+	}
+
+	/**
+	 * Prefijos de las cookies de variación que impiden guardar la página en el edge (0.31.0). Con variantes,
+	 * las de nombre exacto van en la llave y no cuentan; "nombre*" se compara por prefijo.
+	 *
+	 * @param mixed $vary     Cookies de variación de la config compilada.
+	 * @param bool  $variants Variantes por cookie en el edge activas.
+	 * @return list<string>
+	 */
+	public static function edgeVaryCookies( mixed $vary, bool $variants ): array {
+		$out = [];
+		foreach ( is_array( $vary ) ? $vary : [] as $cookie ) {
+			if ( ! is_string( $cookie ) || ( $variants && 1 === preg_match( '/^[A-Za-z0-9_\-.]{2,80}$/', $cookie ) ) ) {
+				continue;
+			}
+			$prefix = rtrim( $cookie, '*' );
+			if ( '' !== $prefix ) {
+				$out[] = $prefix;
+			}
+		}
+		return array_values( array_unique( $out ) );
 	}
 
 	/**

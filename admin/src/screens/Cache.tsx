@@ -625,12 +625,12 @@ function VariantsCard( { status, onDone }: { status: CacheStatus; onDone: ( s: C
 					<Badge tone="amber">{ __( 'Moderado' ) }</Badge>
 				</div>
 				<CardDescription>
-					{ __( 'Los plugins activos declaran cookies que cambian la página (moneda, idioma o el aviso de cookies aceptado). Hoy, quien las tiene no recibe el HTML desde el edge: va al servidor en cada página. Con esta opción, Cloudflare guarda una copia por cada combinación de valores (una Transform Rule escribe la cabecera X-Itb-Variant y la regla del HTML la usa en la llave). Gratis en todos los planes, sin Worker. Al cambiarla se purga todo.' ) }
+					{ __( 'Los plugins activos declaran cookies que cambian la página (moneda, idioma, tienda o el aviso de cookies aceptado). Hoy, quien las tiene no recibe el HTML desde el edge: lo pide al servidor, donde el plugin de caché le da su propia copia. Con esta opción, Cloudflare guarda una copia por cada combinación de valores (una Transform Rule escribe la cabecera X-Itb-Variant y la regla del HTML la usa en la llave). Gratis en todos los planes, sin Worker. Al cambiarla se purga todo.' ) }
 				</CardDescription>
 			</CardHeader>
 			<CardContent className="itb:flex itb:flex-col itb:gap-3 itb:text-[13px]">
 				<p className="itb:font-mono itb:text-xs">{ status.vary_cookies.join( ', ' ) }</p>
-				{ exact.length < status.vary_cookies.length && <Notice level="info">{ __( 'Las cookies con nombre variable (terminan en *) siguen impidiendo la caché: una regla de Cloudflare no puede leerlas.' ) }</Notice> }
+				{ exact.length < status.vary_cookies.length && <Notice level="info">{ __( 'Las cookies con nombre variable (terminan en *) siguen impidiendo la caché en el edge: una regla de Cloudflare no puede leerlas.' ) }</Notice> }
 				<label className="itb:flex itb:items-center itb:justify-between itb:gap-3">
 					<span>
 						<span className="itb:font-medium">{ __( 'Guardar variantes en el edge' ) }</span>

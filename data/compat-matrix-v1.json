@@ -1,11 +1,12 @@
 {
   "schema": "imagina-perf-compat",
   "schema_version": 1,
-  "version": "1.2.0",
-  "generated": "2026-12-04",
+  "version": "1.2.1",
+  "generated": "2026-12-17",
   "sources": {
     "wpr": "WP Rocket 3.23.5.1 (GPLv2+): inc/ThirdParty, inc/3rd-party, dynamic-lists*.json",
-    "perfmatters": "Perfmatters 2.6.9 (GPLv2+): inc/data/delay_js_quick_exclusions.php, inc/perfmatters_mu.php"
+    "perfmatters": "Perfmatters 2.6.9 (GPLv2+): inc/data/delay_js_quick_exclusions.php, inc/perfmatters_mu.php",
+    "imagina": "Imagina WP: plugins propios o verificados en sitios de clientes"
   },
   "matching": {
     "exclude_regex": "Expresión regular (sintaxis PCRE, ya escapada) aplicada al src o al contenido del script.",
@@ -3365,6 +3366,24 @@
       ]
     },
     {
+      "id": "plugin:WooCommerce-Multi-Locations-Inventory-Management/wcmlim.php",
+      "type": "plugin",
+      "title": "MULTILOCA – Multi Locations Inventory Management",
+      "detect": {
+        "plugin_file": "WooCommerce-Multi-Locations-Inventory-Management/wcmlim.php"
+      },
+      "sources": [
+        "imagina"
+      ],
+      "cache": {
+        "vary_cookies": [
+          "wcmlim_selected_location",
+          "wcmlim_selected_location_termid"
+        ]
+      },
+      "notes": "Stock, precios y selector de tienda según la tienda elegida. Pone las dos cookies juntas (clave y término de la tienda; public/js/wcmlim-public.js), y en el servidor también con la tienda más cercana (wcmlim_nearby_location). Las de posición (wcmlim_user_lat/lng) no se usan como variante."
+    },
+    {
       "id": "plugin:ninja-forms/ninja-forms.php",
       "type": "plugin",
       "title": "Ninja Forms",
@@ -5166,6 +5185,24 @@
       "sources": [
         "wpr-delayjs"
       ]
+    },
+    {
+      "id": "plugin:total-sucursales/total-sucursales.php",
+      "type": "plugin",
+      "title": "Total Sucursales",
+      "detect": {
+        "plugin_file": "total-sucursales/total-sucursales.php"
+      },
+      "sources": [
+        "imagina"
+      ],
+      "cache": {
+        "vary_cookies": [
+          "wcmlim_selected_location_termid",
+          "ts_estado"
+        ]
+      },
+      "notes": "Tienda (Multi Locations) y estado del cliente: cambian la cabecera, el stock, los precios y el catálogo. Registra las dos como Vary Cookies en LiteSpeed Cache. Con la tienda automática, la primera visita recibe la tienda en el mismo HTML (Set-Cookie de ts_tienda y de las wcmlim_*): esa respuesta no se guarda en el edge y la copia que LiteSpeed guarda con ella no lleva tags ni refresco de nonces. En su modo por ciudad la página depende también de la posición (wcmlim_user_lat/lng, ts_ip_lat/lng): ese modo no se cachea en el edge sin revisarlo."
     },
     {
       "id": "plugin:translatepress-multilingual/index.php",

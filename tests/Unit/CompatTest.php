@@ -25,7 +25,7 @@ final class CompatTest extends TestCase {
 	public function test_bundled_matrix_is_valid(): void {
 		$matrix = self::matrix();
 		$this->assertMatchesRegularExpression( '/^\d+\.\d+\.\d+$/', $matrix->version() );
-		$this->assertCount( 411, $matrix->integrations() );
+		$this->assertCount( 413, $matrix->integrations() );
 		$this->assertCount( 94, $matrix->coreList( 'ignore_query_params' ) );
 		$this->assertNotEmpty( $matrix->overlapping()['plugin_filtering'] ?? [] );
 	}

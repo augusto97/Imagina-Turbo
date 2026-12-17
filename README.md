@@ -6,6 +6,7 @@ Esta rama es **huérfana**: no comparte historial con `main` y solo guarda los Z
 
 | Versión | ZIP | Generado desde `main` | Fecha |
 |---|---|---|---|
+| 0.35.0 | [`imagina-turbo-0.35.0.zip`](imagina-turbo-0.35.0.zip) | `71cefb5` | 2026-12-17 |
 | 0.34.0 | [`imagina-turbo-0.34.0.zip`](imagina-turbo-0.34.0.zip) | `7b172f7` | 2026-12-17 |
 | 0.33.0 | [`imagina-turbo-0.33.0.zip`](imagina-turbo-0.33.0.zip) | `24ace26` | 2026-12-17 |
 | 0.32.0 | [`imagina-turbo-0.32.0.zip`](imagina-turbo-0.32.0.zip) | `5c6ca61` | 2026-12-17 |

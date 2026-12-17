@@ -362,7 +362,7 @@ export interface CacheStatus {
 	tags: { prefix: string };
 	queue: { tags: number; urls: number; all: boolean; warm: number };
 	last: { at?: number; tags?: number; urls?: number; all?: boolean; edge?: string; warm?: number };
-	warmer: { last_run: number; warmed: number; errors: number; avg_ms: number; paused_at: number; load: number; seeded_at: number; mobile?: boolean };
+	warmer: { last_run: number; warmed: number; errors: number; replayed?: number; avg_ms: number; paused_at: number; load: number; seeded_at: number; mobile?: boolean };
 	sitemaps: string[];
 	fragments: { available: boolean; ajax: string[]; verify: { at: number; pass: boolean; pages: FragmentPageResult[]; error: string } | null };
 	vary_cookies: string[];

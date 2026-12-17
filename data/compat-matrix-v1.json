@@ -1,7 +1,7 @@
 {
   "schema": "imagina-perf-compat",
   "schema_version": 1,
-  "version": "1.2.2",
+  "version": "1.2.3",
   "generated": "2026-12-17",
   "sources": {
     "wpr": "WP Rocket 3.23.5.1 (GPLv2+): inc/ThirdParty, inc/3rd-party, dynamic-lists*.json",
@@ -5202,7 +5202,7 @@
           "ts_estado"
         ]
       },
-      "notes": "Tienda (Multi Locations) y estado del cliente: cambian la cabecera, el stock, los precios y el catálogo. Registra las dos como Vary Cookies en LiteSpeed Cache. Con la tienda automática, la primera visita recibe la tienda en el mismo HTML (Set-Cookie de ts_tienda y de las wcmlim_*): desde Imagina Turbo 0.32.0 esa respuesta no la guarda LiteSpeed ni el edge, y la copia de cada tienda la crea la siguiente visita, con tags y refresco de nonces. Por eso el recalentado, que pide sin cookies, no llena la caché en este sitio. En su modo por ciudad la página depende también de la posición (wcmlim_user_lat/lng, ts_ip_lat/lng): ese modo no se cachea en el edge sin revisarlo."
+      "notes": "Tienda (Multi Locations) y estado del cliente: cambian la cabecera, el stock, los precios y el catálogo. Registra las dos como Vary Cookies en LiteSpeed Cache. Con la tienda automática, la primera visita recibe la tienda en el mismo HTML (Set-Cookie de ts_tienda y de las wcmlim_*): desde Imagina Turbo 0.32.0 esa respuesta no la guarda LiteSpeed ni el edge, y la copia de cada tienda la crea la siguiente visita, con tags y refresco de nonces. Desde la 0.33.0 el recalentado vuelve a pedir esa página con las cookies que creó, así que la copia de la tienda automática queda recalentada. En su modo por ciudad la página depende también de la posición (wcmlim_user_lat/lng, ts_ip_lat/lng): ese modo no se cachea en el edge sin revisarlo."
     },
     {
       "id": "plugin:translatepress-multilingual/index.php",

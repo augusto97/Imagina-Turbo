@@ -607,4 +607,120 @@ final class HostingProfileTest extends TestCase {
 		$this->assertSame( [ 'https://t.com/s-1/', 'https://t.com/s-2/' ], array_column( $this->queue, 'item' ) );
 		$this->assertSame( 508, $warmer->state()['limited_code'] );
 	}
+
+	public function test_warmer_replays_with_the_store_cookie(): void {
+		Functions\when( 'wp_json_encode' )->alias( 'json_encode' );
+		Functions\when( 'wp_remote_retrieve_header' )->alias( static fn( array $r, string $name ): mixed => $r['headers'][ $name ] ?? '' );
+		$repo = $this->repository();
+		$repo->add( PurgeQueueRepository::KIND_WARM, [ 'https://t.com/a/', 'https://t.com/b/', 'https://t.com/c/' ] );
+		$sent = [];
+		Functions\when( 'wp_remote_get' )->alias(
+			static function ( string $url, array $args ) use ( &$sent ): array {
+				$sent[] = [ $url, $args['cookies'] ];
+				// Como Total Sucursales y Multi Locations: sin tienda, la página la asigna con Set-Cookie.
+				$set = isset( $args['cookies']['wcmlim_selected_location_termid'] ) ? [] : [
+					'ts_tienda=548; path=/',
+					'wcmlim_selected_location=15; Max-Age=2592000; path=/',
+					'wcmlim_selected_location_termid=548; Max-Age=2592000; path=/',
+					'wp_woocommerce_session_abc=1%7C%7C2; path=/; HttpOnly',
+					'_fbp=fb.1.2.3; path=/',
+				];
+				return [
+					'response' => [ 'code' => 200 ],
+					'headers'  => [ 'set-cookie' => $set ],
+				];
+			}
+		);
+		$warmer = new Warmer( $repo, [], [], [], false, false, [ 'wcmlim_selected_location', 'wcmlim_selected_location_termid', 'ts_estado' ], [ 'wp_woocommerce_session_', 'woocommerce_items_in_cart' ] );
+		$this->assertSame( 3, $warmer->run( 0.1, 4 ) );
+
+		$jar = [
+			'ts_tienda'                       => '548',
+			'wcmlim_selected_location'        => '15',
+			'wcmlim_selected_location_termid' => '548',
+			'_fbp'                            => 'fb.1.2.3',
+		];
+		$this->assertSame(
+			[
+				[ 'https://t.com/a/', [] ],
+				[ 'https://t.com/a/', $jar ],
+				[ 'https://t.com/b/', $jar ],
+				[ 'https://t.com/c/', $jar ],
+			],
+			$sent,
+			'una petición repetida para la primera URL; el resto ya va con la tienda, sin la sesión de WooCommerce'
+		);
+		$state = $warmer->state();
+		$this->assertSame( 1, $state['replayed'] );
+		$this->assertSame( 3, $state['warmed'] );
+		$this->assertSame( 0, $state['errors'] );
+	}
+
+	public function test_warmer_without_vary_cookies_sends_none(): void {
+		Functions\when( 'wp_json_encode' )->alias( 'json_encode' );
+		$repo = $this->repository();
+		$repo->add( PurgeQueueRepository::KIND_WARM, [ 'https://t.com/a/', 'https://t.com/b/' ] );
+		$sent = [];
+		Functions\when( 'wp_remote_get' )->alias(
+			static function ( string $url, array $args ) use ( &$sent ): array {
+				$sent[] = $args['cookies'];
+				return [
+					'response' => [ 'code' => 200 ],
+					'headers'  => [ 'set-cookie' => [ 'pll_language=es; path=/' ] ],
+				];
+			}
+		);
+		$this->assertSame( 2, ( new Warmer( $repo, [], [], [] ) )->run( 0.1, 4 ) );
+		$this->assertSame( [ [], [] ], $sent, 'sin cookies de variación en la matriz, como antes (ni siquiera lee las cabeceras)' );
+	}
+
+	public function test_warmer_replays_once_and_not_on_errors(): void {
+		Functions\when( 'wp_json_encode' )->alias( 'json_encode' );
+		Functions\when( 'wp_remote_retrieve_header' )->alias( static fn( array $r, string $name ): mixed => $r['headers'][ $name ] ?? '' );
+		$repo = $this->repository();
+		$repo->add( PurgeQueueRepository::KIND_WARM, [ 'https://t.com/a/', 'https://t.com/b/' ] );
+		$sent  = [];
+		$value = 0;
+		Functions\when( 'wp_remote_get' )->alias(
+			static function ( string $url, array $args ) use ( &$sent, &$value ): array {
+				$sent[] = $url;
+				// /a/ cambia la cookie en cada respuesta; /b/ responde 404 con la cookie.
+				return [
+					'response' => [ 'code' => str_ends_with( $url, '/b/' ) ? 404 : 200 ],
+					'headers'  => [ 'set-cookie' => 'pll_language=v' . ( ++$value ) ],
+				];
+			}
+		);
+		$warmer = new Warmer( $repo, [], [], [], false, false, [ 'pll_' ] );
+		$this->assertSame( 2, $warmer->run( 0.1, 4 ) );
+		$this->assertSame( [ 'https://t.com/a/', 'https://t.com/a/', 'https://t.com/b/' ], $sent, 'como mucho una repetición por URL, y solo si respondió 200' );
+		$this->assertSame( 1, $warmer->state()['replayed'] );
+		$this->assertSame( 1, $warmer->state()['errors'] );
+	}
+
+	public function test_replay_cookies(): void {
+		$vary = [ 'wcmlim_selected_location', 'pll_' ];
+		$skip = [ 'wp_woocommerce_session_' ];
+
+		[ $jar, $again ] = Warmer::replayCookies( [], [ 'pll_language=es; path=/', 'other=1' ], $vary, $skip );
+		$this->assertTrue( $again );
+		$this->assertSame(
+			[
+				'pll_language' => 'es',
+				'other'        => '1',
+			],
+			$jar
+		);
+
+		$this->assertSame( [ $jar, false ], Warmer::replayCookies( $jar, [ 'pll_language=es' ], $vary, $skip ), 'el mismo valor no repite' );
+		$this->assertSame( [ $jar, false ], Warmer::replayCookies( $jar, [ 'other=2' ], $vary, $skip ), 'otra cookie sola no repite ni cambia lo enviado' );
+		$this->assertSame( [ $jar, false ], Warmer::replayCookies( $jar, [ 'wp_woocommerce_session_x=1', 'pll_x=deleted; Max-Age=0' ], $vary, $skip ), 'sesión, o borrar una que no tiene' );
+
+		[ $next, $again ] = Warmer::replayCookies( $jar, [ 'pll_language=deleted; expires=Thu, 01 Jan 1970 00:00:01 GMT; Max-Age=0' ], $vary, $skip );
+		$this->assertTrue( $again, 'borrar una cookie de variación también cambia la copia' );
+		$this->assertSame( [ 'other' => '1' ], $next );
+
+		[ $next ] = Warmer::replayCookies( [], [ 'pll_language=a%20b' ], $vary, $skip );
+		$this->assertSame( [ 'pll_language' => 'a%20b' ], $next, 'el valor va tal como lo envió el servidor, como un navegador' );
+	}
 }

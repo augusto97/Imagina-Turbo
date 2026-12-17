@@ -42,11 +42,10 @@ final class CacheModule implements ModuleInterface {
 		// Carrito, checkout, cuenta y login también: salen con no-store para el edge (defensa adicional a
 		// la regla de Cloudflare, que ya los excluye).
 		if ( in_array( $type, [ RequestType::FrontendHtml, RequestType::Feed, RequestType::Sitemap, RequestType::Cart, RequestType::Checkout, RequestType::Account, RequestType::Login ], true ) ) {
-			$bypass = Runtime::$config?->get( 'bypass_cookies', [] );
 			// Quien tiene carrito nunca genera la copia que se guarda (su HTML puede llevar sus productos en el
 			// mini-carrito). Con WooCart sí puede RECIBIR páginas cacheadas: eso lo decide la regla del edge.
 			$cart    = Runtime::$config?->get( 'cart_cookies', [] );
-			$cookies = array_values( array_filter( array_merge( is_array( $bypass ) ? $bypass : [], is_array( $cart ) ? $cart : [] ), 'is_string' ) );
+			$cookies = self::serverCookies();
 			// Una cookie de variación (moneda, tienda, idioma) solo impide guardar en el edge (0.31.0): la copia
 			// del servidor la separa su plugin de caché y sigue llevando tags y refresco de nonces. Con
 			// variantes en el edge (0.18.0) las de nombre exacto van en la llave: ya no lo impiden.
@@ -103,6 +102,18 @@ final class CacheModule implements ModuleInterface {
 		if ( $adapter instanceof WpRocketAdapter && in_array( $type, [ RequestType::Admin, RequestType::AdminAjax, RequestType::Cron, RequestType::Cli ], true ) ) {
 			$adapter->registerHtaccess();
 		}
+	}
+
+	/**
+	 * Prefijos de las cookies que impiden guardar la página también en el servidor: sesión, carrito y
+	 * exclusiones (de la config compilada).
+	 *
+	 * @return list<string>
+	 */
+	public static function serverCookies(): array {
+		$bypass = Runtime::$config?->get( 'bypass_cookies', [] );
+		$cart   = Runtime::$config?->get( 'cart_cookies', [] );
+		return array_values( array_filter( array_merge( is_array( $bypass ) ? $bypass : [], is_array( $cart ) ? $cart : [] ), 'is_string' ) );
 	}
 
 	/**

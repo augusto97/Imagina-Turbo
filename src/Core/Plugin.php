@@ -666,7 +666,9 @@ final class Plugin {
 						}
 					}
 				}
-				return new Warmer( $c->get( PurgeQueueRepository::class ), $cache['preload_exclude'], $block, $cache['sitemaps'], HostingProfile::compiledShared(), $cache['mobile_split'] );
+				// Cookies de variación (0.33.0): si la página crea una, se vuelve a pedir con las cookies que creó.
+				$vary = CacheModule::edgeVaryCookies( Runtime::$config?->get( 'vary_cookies', [] ), false );
+				return new Warmer( $c->get( PurgeQueueRepository::class ), $cache['preload_exclude'], $block, $cache['sitemaps'], HostingProfile::compiledShared(), $cache['mobile_split'], $vary, CacheModule::serverCookies() );
 			}
 		);
 		$c->set(

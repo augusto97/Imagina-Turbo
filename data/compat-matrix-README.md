@@ -2,7 +2,7 @@
 
 Generada el 2026-10-12 a partir de WP Rocket 3.23.5.1 y Perfmatters 2.6.9 (ambos GPLv2+). Los datos se reestructuraron a un esquema propio; no se copió código.
 
-Versión de los datos: 1.2.3 (2026-12-17).
+Versión de los datos: 1.2.4 (2026-12-17).
 
 ## Contenido de `compat-matrix-v1.json`
 
@@ -66,6 +66,10 @@ Cambios de datos en 1.1.0: valores en texto libre convertidos a datos procesable
 ### Cambios de datos en 1.2.3
 
 - **Total Sucursales**: la nota ya no dice que el recalentado no llena la caché. Desde la 0.33.0 de Imagina Turbo, el recalentado vuelve a pedir la página que crea una `vary_cookie` con las cookies que recibió (menos las de sesión y carrito), así que la copia de la tienda automática queda recalentada.
+
+### Cambios de datos en 1.2.4
+
+- **Total Sucursales**: la nota cuenta lo comprobado en totaltoolsoficial.com.ve con Imagina Turbo 0.33.0. La versión en uso asigna la tienda automática desde el navegador (AJAX con `ts_front_nonce`, incluido en el refresco de nonces): la portada, los productos y las páginas de tienda sin cookies ya no crean las cookies de tienda y se guardan como la copia sin tienda. Solo el carrito las crea en el HTML. Lo de la 0.32.0 y la 0.33.0 queda para las versiones que la asignen en el HTML.
 
 Para añadir un plugin o un tema basta con una entrada nueva. Mientras no exista el endpoint de la matriz en el hub (`/v1/compat/latest`, sin implementar), la tabla viaja con cada versión del plugin.
 

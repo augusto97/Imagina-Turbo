@@ -980,8 +980,8 @@ Pedido desde Total Tools (Total Sucursales + Multi Locations, OpenLiteSpeed con 
   - prefijos con `*` y el resolutor con los dos plugins.
 - [x] La prueba del módulo completo falla si las cookies de variación vuelven a mezclarse con las del servidor.
 - [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,042 ms).
-- [ ] En totaltoolsoficial.com.ve, tras actualizar: Caché muestra las cookies de tienda en «Variantes por cookie en el edge».
-- [ ] Como un visitante que vuelve (todas sus cookies de tienda: `wcmlim_selected_location`, `wcmlim_selected_location_termid`, `wcmlim_nearby_location`, `ts_tienda`, `ts_tienda_src`), pedir una página recién purgada: la respuesta no trae `Set-Cookie` de tienda, `x-litespeed-tag` lleva `itb-all` y los `itb-l-…`, y el HTML trae el refresco de nonces (`<script id="itb-nonce">`). Comprobado ya en 0.29.0 (sin cookies de variación en la matriz). Con 0.31.0 debe seguir igual, y sin el arreglo se perdía.
+- [x] En totaltoolsoficial.com.ve, tras actualizar: Caché muestra las cookies de tienda en «Variantes por cookie en el edge» (comprobado con la 0.33.0 en el estado de la caché: `wcmlim_selected_location`, `wcmlim_selected_location_termid`, `ts_estado`).
+- [x] Como un visitante que vuelve (todas sus cookies de tienda: `wcmlim_selected_location`, `wcmlim_selected_location_termid`, `wcmlim_nearby_location`, `ts_tienda`, `ts_tienda_src`), pedir una página recién purgada: la respuesta no trae `Set-Cookie` de tienda, `x-litespeed-tag` lleva `itb-all` y los `itb-l-…`, y el HTML trae el refresco de nonces (`<script id="itb-nonce">`). Comprobado ya en 0.29.0 (sin cookies de variación en la matriz). Con 0.31.0 debe seguir igual, y sin el arreglo se perdía. Comprobado con la 0.33.0 (17-12-2026) en un producto: sin `Set-Cookie` de tienda, `itb-all`, `itb-p-13307` y los `itb-l-…`, refresco de nonces, y `hit` la segunda y la tercera vez.
 - [ ] Agotar o cambiar el precio de un producto de prueba que salga en una categoría, y pedir esa categoría con la cookie de una tienda: sale regenerada (`x-litespeed-cache: miss` la primera vez) y con el producto actualizado.
 
 **Limitación conocida (resuelta en la 0.32.0 con la segunda salida).** En Total Tools, la primera visita recibe la tienda automática en el mismo HTML. Se ve en el `Set-Cookie` de `ts_tienda` y de las `wcmlim_*`, y lo mismo le pasa al recalentado, que no manda cookies. LiteSpeed Cache guarda esa respuesta como la copia de esa tienda. Imagina Turbo la trata como no cacheable (`set_cookie`), así que esa copia sale sin tags ni refresco de nonces. Hay tres salidas:
@@ -1021,11 +1021,11 @@ Edison eligió la segunda salida de la limitación conocida de la 0.31.0. docs/0
   - la detección: valor codificado, `+`, borrar con `Max-Age` o `Expires`, `Max-Age` manda, vale la última, puntos en el nombre, nombres numéricos.
 - [x] Sin el arreglo fallan las pruebas de crear, cambiar y crear durante el render.
 - [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,041 ms).
-- [ ] En totaltoolsoficial.com.ve, tras actualizar, con una URL nueva (`?itbprobe=…`):
-  1. Sin cookies: la respuesta trae los `Set-Cookie` de las `wcmlim_*` y `x-litespeed-cache-control: no-cache`.
+- [x] En totaltoolsoficial.com.ve, tras actualizar, con una URL nueva (`?itbprobe=…`), comprobado con la 0.33.0 (17-12-2026):
+  1. Sin cookies: la respuesta trae los `Set-Cookie` de las `wcmlim_*` y `x-litespeed-cache-control: no-cache`. Ya no aplica a las páginas públicas: la versión de Total Sucursales en uso asigna la tienda desde el navegador, y la portada, los productos y las páginas de tienda sin cookies salen sin `Set-Cookie` de tienda y se guardan (`miss` con tags y refresco de nonces). Solo el carrito la crea en el HTML, y sale `no-cache`.
   2. Con las cookies que asignó: `miss`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML.
   3. La tercera vez: `hit`.
-- [ ] Los criterios abiertos de la 0.31.0 siguen pendientes.
+- [ ] Sigue pendiente el criterio de agotar o cambiar el precio de la 0.31.0.
 
 ## Versión 0.33.0 (el recalentado repite con las cookies de variación que recibe)
 
@@ -1047,6 +1047,32 @@ Edison lo aprobó para cerrar el costo de la 0.32.0. docs/02 (coordinador de cac
   - las cookies que se repiten: crear, cambiar, borrar, reenviar el mismo valor, sesión y carrito fuera.
 - [x] Sin el arreglo fallan las pruebas de repetir con la cookie de tienda y de repetir una sola vez.
 - [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,050 ms).
-- [ ] En totaltoolsoficial.com.ve, tras actualizar y purgar todo: Caché muestra «repetidas con cookies de variación» en el recalentado.
-- [ ] Después del recalentado, pedir una página recalentada con las cookies de la tienda automática: `x-litespeed-cache: hit`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML.
-- [ ] Los criterios abiertos de la 0.31.0 y la 0.32.0 siguen pendientes.
+- [x] En totaltoolsoficial.com.ve, tras actualizar y purgar todo: Caché muestra «repetidas con cookies de variación» en el recalentado. No aplica con la versión de Total Sucursales en uso: ninguna página pública crea la cookie de tienda, así que el contador queda en 0, que es lo correcto (17-12-2026).
+- [x] Después del recalentado, pedir una página recalentada con las cookies de la tienda automática: `x-litespeed-cache: hit`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML. Con la tienda asignada desde el navegador, el recalentado llena la copia sin tienda; la de cada tienda la crea su primera visita, con tags y refresco de nonces (comprobado en un producto: `miss` y después `hit`).
+- [ ] Sigue pendiente el criterio de agotar o cambiar el precio de la 0.31.0.
+
+## Versión 0.34.0 (la config compilada se pone al día sola después de una actualización)
+
+Edison lo aprobó tras revisar Total Tools con la 0.33.0: el sitio venía de la 0.29.0 y la config compilada seguía con esa versión, sin la protección del login de la 0.30.0, porque solo se recompilaba al abrir wp-admin. docs/01 (configuración compilada) y `data/compat-matrix-README.md`.
+
+- **Qué cambia.**
+  - **Cron.** Si la config compilada es de otra versión del plugin, o falta, el siguiente `wp-cron.php` (por visita o con `php wp-cron.php`) o `wp cron event run` hace el mismo mantenimiento que el admin: esquema de la base, capacidad, archivos de datos, loader MU, config compilada y tareas programadas. Cubre las actualizaciones automáticas, las de Imagina Updater y las de WP-CLI, que no pasan por el admin. Los demás comandos de WP-CLI no lo hacen: pueden ir como root y dejarían archivos que el servidor web no puede reescribir.
+  - **A mitad de una actualización no se compila.** El request que actualiza tiene el código anterior en memoria y los archivos nuevos en el disco. Si la cabecera `Version:` de `imagina-turbo.php` no es la versión cargada, la compilación se aplaza al siguiente request. Antes, `upgrader_process_complete` compilaba ahí y dejaba la config con la versión anterior.
+  - **Sin servidor web** (cron del sistema con `php wp-cron.php`, WP-CLI) la familia del servidor se toma de la compilación anterior. Antes quedaba `unknown` y, con WP Rocket en Apache, el HTML dejaba de ir al edge. Ya pasaba al compilar desde WP-CLI por otros motivos (activar un plugin).
+- **Qué no cambia.** Con la config al día, el cron solo la lee (un `include` que sirve OPcache). En modo seguro o con plugins ocultos (carga condicional o experimento) espera, como la compilación. El frontend no compila nunca.
+- **Matriz 1.2.4**: la nota de Total Sucursales cuenta que la versión en uso asigna la tienda desde el navegador.
+- **Comprobado en Total Tools con la 0.33.0** (17-12-2026): las páginas públicas sin cookies ya no crean la cookie de tienda; con las cookies de la tienda, un producto sale `miss` con `itb-all`, `itb-p-…` y los `itb-l-…` y el refresco de nonces (que incluye `ts_front_nonce` y `wcmlim_locations_nonce`), y después `hit`.
+
+**Criterios de aceptación**:
+
+- [x] 479 pruebas unitarias (8 nuevas):
+  - la config de otra versión, o sin config, se pone al día desde el cron (compilación al final del request y tareas programadas);
+  - con la config al día, el cron no hace nada; en modo seguro, con plugins ocultos o con un experimento, espera;
+  - a mitad de una actualización (archivo principal ausente o con otra versión) no se compila; con la versión del disco, sí;
+  - sin `SERVER_SOFTWARE` se conserva el servidor de la compilación anterior; con servidor web, no se lee; uno desconocido sigue siendo `unknown`;
+  - compilar sin `SERVER_SOFTWARE` después de compilar con Apache deja `apache`;
+  - `outdated`: sin config, otra versión y la misma.
+- [x] Sin el arreglo fallan las pruebas del cron (dos), la de la actualización a medias y la del servidor sin `SERVER_SOFTWARE`.
+- [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,062 ms; el loader no cambia).
+- [ ] En totaltoolsoficial.com.ve, actualizar a la 0.34.0 y, sin abrir wp-admin, esperar al siguiente cron: el estado (`config.version`) dice 0.34.0.
+- [ ] En un sitio con el cron del sistema por `php wp-cron.php`, tras una actualización: la config se pone al día y el servidor sigue siendo el de antes (Caché → adaptador).

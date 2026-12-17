@@ -341,4 +341,104 @@ final class ConfigTest extends TestCase {
 		$compiler->runScheduled();
 		$this->assertFileExists( $this->tmp . '/config.php' );
 	}
+
+	/**
+	 * get_file_data de WordPress: la cabecera «Version:» del archivo principal.
+	 */
+	private function stubHeader(): void {
+		Functions\when( 'get_file_data' )->alias(
+			static function ( string $file, array $headers ): array {
+				$text = (string) file_get_contents( $file, false, null, 0, 8192 );
+				$out  = [];
+				foreach ( $headers as $key => $name ) {
+					$out[ $key ] = 1 === preg_match( '/^[ \t\/*#@]*' . preg_quote( $name, '/' ) . ':(.*)$/mi', $text, $m ) ? trim( $m[1] ) : '';
+				}
+				return $out;
+			}
+		);
+	}
+
+	public function test_outdated_config(): void {
+		$config = CompiledConfig::fromArray(
+			[
+				'v'              => CompiledConfig::FORMAT_VERSION,
+				'hash'           => 'x',
+				'plugin_version' => '0.33.0',
+			]
+		);
+		$this->assertTrue( ConfigCompiler::outdated( null, '0.34.0' ) );
+		$this->assertTrue( ConfigCompiler::outdated( $config, '0.34.0' ) );
+		$this->assertFalse( ConfigCompiler::outdated( $config, '0.33.0' ) );
+	}
+
+	public function test_compile_waits_while_the_plugin_is_being_updated(): void {
+		$this->stubHeader();
+		$main     = $this->tmp . '/imagina-turbo.php';
+		$compiler = new ConfigCompiler( new Settings(), new Detector(), new SitePaths(), new ModuleCatalog(), $this->tmp . '/data', self::pluginDir() . '/data/compat-matrix-v1.json', '0.1.0', $main );
+
+		// A mitad de la copia: el archivo principal todavía no está.
+		$this->assertTrue( $compiler->updating() );
+		$result = $compiler->compile();
+		$this->assertFalse( $result['ok'] );
+		$this->assertStringContainsString( 'actualizando', implode( ' ', $result['errors'] ) );
+		$this->assertFileDoesNotExist( $this->tmp . '/data/config.php' );
+
+		// Archivos nuevos en el disco y el código anterior en memoria.
+		file_put_contents( $main, "<?php\n/**\n * Plugin Name:       Imagina Turbo\n * Version:           0.2.0\n */\n" );
+		$this->assertTrue( $compiler->updating() );
+		$this->assertFalse( $compiler->compile()['ok'] );
+		$this->assertFileDoesNotExist( $this->tmp . '/data/config.php' );
+
+		// El siguiente request carga el código del disco: compila.
+		file_put_contents( $main, "<?php\n/**\n * Plugin Name:       Imagina Turbo\n * Version:           0.1.0\n */\n" );
+		$this->assertFalse( $compiler->updating() );
+		$result = $compiler->compile();
+		$this->assertTrue( $result['ok'], implode( ', ', $result['errors'] ) );
+		$this->assertSame( '0.1.0', CompiledConfig::load( $this->tmp . '/data/config.php' )?->pluginVersion() );
+
+		// Sin archivo principal indicado no se comprueba.
+		$this->assertFalse( $this->compiler( $this->tmp . '/otra' )->updating() );
+	}
+
+	public function test_server_family_without_web_server_keeps_the_previous(): void {
+		$previous = CompiledConfig::fromArray(
+			[
+				'v'     => CompiledConfig::FORMAT_VERSION,
+				'hash'  => 'x',
+				'cache' => [ 'server' => 'apache' ],
+			]
+		);
+		$never    = function (): ?CompiledConfig {
+			$this->fail( 'Con servidor web no se lee la config anterior.' );
+		};
+		$cli      = [ 'server' => Detector::server( [] ) ];
+
+		$this->assertSame( 'apache', ConfigCompiler::serverFamily( $cli, static fn(): ?CompiledConfig => $previous ) );
+		$this->assertSame( 'unknown', ConfigCompiler::serverFamily( $cli, static fn(): ?CompiledConfig => null ) );
+		$this->assertSame( 'nginx', ConfigCompiler::serverFamily( [ 'server' => Detector::server( [ 'SERVER_SOFTWARE' => 'nginx/1.26' ] ) ], $never ) );
+		// Un servidor web que no se reconoce sigue siendo «unknown».
+		$this->assertSame( 'unknown', ConfigCompiler::serverFamily( [ 'server' => Detector::server( [ 'SERVER_SOFTWARE' => 'Caddy' ] ) ], $never ) );
+		$this->assertSame( 'unknown', ConfigCompiler::serverFamily( [], static fn(): ?CompiledConfig => null ) );
+	}
+
+	public function test_compile_from_cron_keeps_the_web_server(): void {
+		$dir    = $this->tmp . '/data';
+		$before = $_SERVER['SERVER_SOFTWARE'] ?? null;
+		try {
+			$_SERVER['SERVER_SOFTWARE'] = 'Apache/2.4.62';
+			$this->assertTrue( $this->compiler( $dir )->compile()['ok'] );
+			$this->assertSame( 'apache', CompiledConfig::load( $dir . '/config.php' )?->get( 'cache' )['server'] ?? null );
+
+			// Cron del sistema con «php wp-cron.php» o WP-CLI: sin SERVER_SOFTWARE.
+			unset( $_SERVER['SERVER_SOFTWARE'] );
+			$this->assertTrue( $this->compiler( $dir )->compile()['ok'] );
+			$this->assertSame( 'apache', CompiledConfig::load( $dir . '/config.php' )?->get( 'cache' )['server'] ?? null );
+		} finally {
+			if ( null === $before ) {
+				unset( $_SERVER['SERVER_SOFTWARE'] );
+			} else {
+				$_SERVER['SERVER_SOFTWARE'] = $before;
+			}
+		}
+	}
 }

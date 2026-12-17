@@ -34,7 +34,7 @@ final class OrphanOptionsTest extends TestCase {
 
 	public function test_matrix_ships_the_option_owners_table(): void {
 		$matrix = Matrix::fromFile( self::pluginDir() . '/data/compat-matrix-v1.json' );
-		$this->assertSame( '1.2.3', $matrix->version() );
+		$this->assertSame( '1.2.4', $matrix->version() );
 		$section = $matrix->optionOwners();
 		$this->assertContains( 'edd_', $section['ambiguous'] );
 		$this->assertContains( 'perfmatters', $section['ambiguous'], 'Imagina Turbo importa sus ajustes: nunca se atribuyen' );

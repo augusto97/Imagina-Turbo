@@ -420,15 +420,20 @@ final class Plugin {
 	 */
 	public function configPurge(): void {
 		$changed = get_transient( HtmlSettingsWatch::PENDING );
+		$changed = is_array( $changed ) ? array_values( array_filter( $changed, 'is_string' ) ) : [];
 		delete_transient( HtmlSettingsWatch::PENDING );
 		$purger = $this->container->get( Purger::class );
 		$purger->purge( PurgeRequest::all( 'settings' ) );
 		$purger->flushToQueue();
+		// Solo la matriz de una versión nueva (0.35.0, ConfigCompiler::matrixHtmlChanges): no cambió ningún ajuste.
+		$matrix = [] !== $changed && [] === array_filter( $changed, static fn( string $c ): bool => ! str_starts_with( $c, 'matrix:' ) );
 		$this->container->get( EventLog::class )->info(
 			'cache',
 			'config_purge',
-			__( 'Caché purgada: cambiaron ajustes que modifican el HTML de las páginas.', 'imagina-turbo' ),
-			[ 'changed' => is_array( $changed ) ? $changed : [] ]
+			$matrix
+				? __( 'Caché purgada: la versión nueva de Imagina Turbo cambia qué scripts no se retrasan.', 'imagina-turbo' )
+				: __( 'Caché purgada: cambiaron ajustes que modifican el HTML de las páginas.', 'imagina-turbo' ),
+			[ 'changed' => $changed ]
 		);
 	}
 

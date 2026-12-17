@@ -360,7 +360,9 @@ Hooks verificados en WordPress 7.1 y WooCommerce 11.2.1:
 - **Delay JS**: las exclusiones de la matriz (globales de pasarelas de pago y las de cada integración activa) se pasan a WP Rocket (`rocket_delay_js_exclusions`, regex) y a LSCache (`litespeed_optm_js_defer_exc`, solo las literales). Solo agregan exclusiones.
   - Ajuste `delay_js_scope` (0.14.3, pantalla Assets → Carga de scripts):
     - `compat` (por defecto): globales, pagos y servicios, más las listas de cada integración activa.
-    - `essential`: solo globales, pagos y servicios.
+    - `essential`: solo globales, pagos y servicios, más las integraciones marcadas como esenciales.
+  - Integraciones esenciales (`delay_js.essential`, matriz 1.2.5): sus scripts no se retrasan con ninguno de los dos ajustes, porque el sitio los necesita al cargar la página. La primera es Total Sucursales: asigna la tienda con `ts_init_store`, y retrasado hasta la primera interacción, el primer «Añadir al carrito» salía sin tienda y Multi Locations lo rechazaba.
+  - Una versión nueva cuya matriz cambia esas exclusiones (0.35.0) programa una purga completa al compilar, como `HtmlSettingsWatch`: las páginas guardadas llevan las etiquetas de antes y durarían días. Solo si cambió la versión de la matriz; si cambian por un ajuste o un plugin, ya purgan ellos.
   - Compatibilidad con «Delayed» de LSCache: `assets/js/itb-lsdelay.js` (0.14.5–0.15.0). Retiene `jQuery(fn)`, `load` y `DOMContentLoaded` durante la carga retrasada y los ejecuta en orden. Guarda el primer clic sin manejador. Al terminar reenvía `resize` y `scroll`. Con `lsdelay_timeout` > 0, la carga empieza sola tras ese plazo (apagado por defecto: si cae dentro de la medición de PageSpeed, sube el TBT).
   - Las listas por integración vienen de las «exclusiones en un clic» de WP Rocket, que allí son opcionales. Con WoodMart, Elementor y Site Kit dejan sin retrasar el tema, el constructor y Google.
   - Con «Delayed» de LSCache solo cuenta como excluido el script con `defer` nativo. LSCache quita `async` antes de decidir y sí retrasa esos scripts (`_js_defer`, 7.9.1).

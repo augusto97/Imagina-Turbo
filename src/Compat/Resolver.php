@@ -60,7 +60,8 @@ final class Resolver {
 			'sitemaps'                    => [],
 			'preload_exclude'             => $matrix->coreList( 'preload_exclude_patterns' ),
 			'delay_js'                    => $matrix->delayJsGlobal(),
-			// Sin las listas por integración (0.14.3): ver ConfigCompiler, ajuste delay_js_scope.
+			// Sin las listas por integración (0.14.3), salvo las marcadas como esenciales (1.2.5): ver
+			// ConfigCompiler, ajuste delay_js_scope.
 			'delay_js_essential'          => $matrix->delayJsGlobal(),
 		];
 
@@ -102,11 +103,16 @@ final class Resolver {
 			}
 			// Exclusiones de delay JS (formato regex de WP Rocket; las "contains" se escapan).
 			$delay              = is_array( $integration['delay_js'] ?? null ) ? $integration['delay_js'] : [];
-			$result['delay_js'] = array_merge(
-				$result['delay_js'],
+			$patterns           = array_merge(
 				self::strings( $delay['exclude_regex'] ?? [] ),
 				array_map( static fn( string $s ): string => preg_quote( $s, '#' ), self::strings( $delay['exclude_contains'] ?? [] ) )
 			);
+			$result['delay_js'] = array_merge( $result['delay_js'], $patterns );
+			// Scripts que el sitio necesita al cargar la página (1.2.5, Total Sucursales): también con el
+			// ajuste "Solo esenciales". Las demás exclusiones por integración son opcionales.
+			if ( true === ( $delay['essential'] ?? false ) ) {
+				$result['delay_js_essential'] = array_merge( $result['delay_js_essential'], $patterns );
+			}
 
 			$preload = is_array( $integration['preload'] ?? null ) ? $integration['preload'] : [];
 			if ( is_string( $preload['sitemap'] ?? null ) && str_starts_with( $preload['sitemap'], '/' ) ) {

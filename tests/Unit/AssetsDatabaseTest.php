@@ -65,6 +65,35 @@ final class AssetsDatabaseTest extends TestCase {
 		$this->assertNotContains( '/elementor/', $site['delay_js_essential'] );
 	}
 
+	public function test_total_sucursales_scripts_are_never_delayed(): void {
+		$matrix   = Matrix::fromFile( self::pluginDir() . '/data/compat-matrix-v1.json' );
+		$none     = ( new Resolver() )->resolve( $matrix, [ 'woocommerce/woocommerce.php' ], 'greenshift', 'greenshift' );
+		$resolved = ( new Resolver() )->resolve( $matrix, [ 'woocommerce/woocommerce.php', 'total-sucursales/total-sucursales.php' ], 'greenshift', 'greenshift' );
+		$pattern  = '/total\\-sucursales/';
+		$this->assertContains( $pattern, $resolved['delay_js'] );
+		$this->assertContains( $pattern, $resolved['delay_js_essential'], 'esencial (1.2.5): también con «Solo esenciales»' );
+		$this->assertNotContains( $pattern, $none['delay_js_essential'] );
+		$this->assertSame( array_values( array_unique( $resolved['delay_js_essential'] ) ), $resolved['delay_js_essential'] );
+		$this->assertSame( [ '/total-sucursales/' ], DelayJsExclusions::literals( [ $pattern ] ), 'LSCache la recibe como texto' );
+
+		// El script que asigna la tienda (ts-frontend) y su configuración no se retrasan; jQuery, del que
+		// depende, tampoco. El resto de Multi Locations sigue como esté.
+		$node   = static fn( string $src, array $deps = [], string $inline = '' ): array => [
+			'src'    => $src,
+			'deps'   => $deps,
+			'inline' => $inline,
+		];
+		$graph  = [
+			'jquery'      => $node( '', [ 'jquery-core' ] ),
+			'jquery-core' => $node( '/wp-includes/js/jquery/jquery.min.js' ),
+			'ts-frontend' => $node( 'https://tienda.test/wp-content/plugins/total-sucursales/assets/js/frontend.js', [ 'jquery' ] ),
+			'wcmlim'      => $node( 'https://tienda.test/wp-content/plugins/WooCommerce-Multi-Locations-Inventory-Management/public/js/wcmlim-public.js', [ 'jquery' ] ),
+		];
+		$pinned = array_keys( DelayJsExclusions::pinnedHandles( $graph, [ 'ts-frontend', 'wcmlim' ], $resolved['delay_js_essential'] ) );
+		sort( $pinned );
+		$this->assertSame( [ 'jquery', 'jquery-core', 'ts-frontend' ], $pinned );
+	}
+
 	public function test_litespeed_list_reads_json(): void {
 		$this->assertSame( [ 'jquery.js', 'swatchesVariations' ], DelayJsExclusions::litespeedList( '["jquery.js","swatchesVariations"]' ), 'el admin de LSCache guarda JSON' );
 		$this->assertSame( [ 'a.js', 'b.js' ], DelayJsExclusions::litespeedList( "a.js\nb.js" ) );

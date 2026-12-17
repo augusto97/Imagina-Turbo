@@ -2,7 +2,7 @@
 
 Generada el 2026-10-12 a partir de WP Rocket 3.23.5.1 y Perfmatters 2.6.9 (ambos GPLv2+). Los datos se reestructuraron a un esquema propio; no se copió código.
 
-Versión de los datos: 1.2.4 (2026-12-17).
+Versión de los datos: 1.2.5 (2026-12-17).
 
 ## Contenido de `compat-matrix-v1.json`
 
@@ -16,6 +16,11 @@ Versión de los datos: 1.2.4 (2026-12-17).
 | `third_party_scripts_never_delay` | Analytics, redes de anuncios, pasarelas de pago (Stripe) y otros servicios que se rompen si se retrasan. |
 | `delay_js_global_exclusions` | Exclusiones globales de delay/defer (inline y externas). |
 | `overlapping_plugins` | Plugins con funciones que se pisan con las nuestras, agrupados por módulo. |
+
+### Exclusiones de delay JS por integración
+
+- `delay_js.exclude_regex` (regex de WP Rocket) y `delay_js.exclude_contains` (texto literal): scripts de esa integración que el plugin de caché no debe retrasar. Vienen de las «exclusiones en un clic» de WP Rocket, que allí son opcionales: con «Solo esenciales» (Assets → Exclusiones del retraso de JS, `delay_js_scope = essential`) no se aplican.
+- `delay_js.essential: true` (1.2.5): esas exclusiones se aplican también con «Solo esenciales». Es para los scripts que el sitio necesita al cargar la página, no para los que solo mejoran algo: si esperan a la primera interacción, algo falla.
 
 ### Tipos de reglas de caché por integración
 
@@ -70,6 +75,10 @@ Cambios de datos en 1.1.0: valores en texto libre convertidos a datos procesable
 ### Cambios de datos en 1.2.4
 
 - **Total Sucursales**: la nota cuenta lo comprobado en totaltoolsoficial.com.ve con Imagina Turbo 0.33.0. La versión en uso asigna la tienda automática desde el navegador (AJAX con `ts_front_nonce`, incluido en el refresco de nonces): la portada, los productos y las páginas de tienda sin cookies ya no crean las cookies de tienda y se guardan como la copia sin tienda. Solo el carrito las crea en el HTML. Lo de la 0.32.0 y la 0.33.0 queda para las versiones que la asignen en el HTML.
+
+### Cambios de datos en 1.2.5
+
+- **Total Sucursales**: sus scripts (`/total-sucursales/`) no se retrasan nunca (`delay_js` con `essential`). En totaltoolsoficial.com.ve, LiteSpeed Cache los combinaba en un paquete retrasado hasta la primera interacción: la tienda automática (`ts_init_store`) no empezaba a pedirse hasta que el visitante tocaba la página. Si ese primer toque era «Añadir al carrito», el pedido salía sin tienda y Multi Locations respondía `{"error":true}`. Al asignar la tienda, además, recargaba la página cuando el visitante ya la estaba usando.
 
 Para añadir un plugin o un tema basta con una entrada nueva. Mientras no exista el endpoint de la matriz en el hub (`/v1/compat/latest`, sin implementar), la tabla viaja con cada versión del plugin.
 

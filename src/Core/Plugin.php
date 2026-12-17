@@ -280,9 +280,20 @@ final class Plugin {
 			// Saber si wp-cron.php corre de verdad (0.25.0): con DISABLE_WP_CRON y sin tarea del sistema, nada avisa.
 			add_action( 'init', [ HostingProfile::class, 'noteCron' ], 30 );
 		}
-		// El cron del sistema también corre con WP-CLI («wp cron event run»), sin pasar por wp-cron.php.
+		// Después de una actualización sin visitas al admin (0.34.0): la tarea programada pone al día la base, el
+		// loader MU y la config compilada.
+		if ( RequestType::Cron === $type ) {
+			add_action( 'init', [ $this, 'afterUpdate' ], 40 );
+		}
+		// El cron del sistema también corre con WP-CLI («wp cron event run»), sin pasar por wp-cron.php. Solo ese
+		// comando hace el mantenimiento: otros pueden ir como root y dejarían archivos que el servidor no puede
+		// reescribir.
 		if ( RequestType::Cli === $type ) {
 			HostingProfile::watchCli();
+			$addHook = [ 'WP_CLI', 'add_hook' ];
+			if ( is_callable( $addHook ) ) {
+				call_user_func( $addHook, 'before_invoke:cron event run', [ $this, 'afterUpdate' ] );
+			}
 		}
 		// Prueba de loopback: admin-ajax responde con una marca conocida en vez del 400 «0» de una acción sin
 		// manejador. Antes del kill switch, como la prueba, que se lanza desde el admin del plugin.
@@ -338,6 +349,39 @@ final class Plugin {
 		if ( wp_doing_ajax() || ( ! current_user_can( Installer::CAPABILITY ) && ! current_user_can( 'manage_options' ) ) ) {
 			return;
 		}
+		$this->upkeep( CompiledConfig::load( $this->container->get( ConfigCompiler::class )->file() ) );
+		$this->notifySafeMode();
+		// Una regla que provocó un fatal se apaga en el siguiente request de admin, sin esperar a la tarea.
+		if ( null !== Runtime::$config && Runtime::$config->moduleEnabled( 'plugin_filter' ) ) {
+			$this->container->get( FilterWatch::class )->processFaults();
+		}
+	}
+
+	/**
+	 * Después de una actualización (0.34.0), en el cron (`wp-cron.php` y `wp cron event run`).
+	 *
+	 * Una actualización automática, desde Imagina Updater o por WP-CLI no pasa por el admin, y hasta la 0.33.0
+	 * la config compilada se quedaba con la versión anterior (y sin lo que la nueva añade) hasta que alguien
+	 * abría wp-admin. Si la config es de otra versión, se hace el mismo mantenimiento que en el admin. Con la
+	 * config al día no hace nada más que leerla.
+	 */
+	public function afterUpdate(): void {
+		// Con plugins ocultos (carga condicional o experimento) la compilación se aplaza: se espera a otro request.
+		if ( Runtime::$safeMode || Runtime::$pluginsFiltered || null !== Runtime::$experiment ) {
+			return;
+		}
+		$config = CompiledConfig::load( $this->container->get( ConfigCompiler::class )->file() );
+		if ( ConfigCompiler::outdated( $config, ITB_VERSION ) ) {
+			$this->upkeep( $config );
+		}
+	}
+
+	/**
+	 * Esquema, capacidad, archivos de datos, loader MU, config compilada y tareas programadas.
+	 *
+	 * @param CompiledConfig|null $config Config compilada actual.
+	 */
+	private function upkeep( ?CompiledConfig $config ): void {
 		Installer::maybeUpgrade();
 		Installer::addCapability();
 		Installer::migrateDataFiles( Runtime::$dataDir, $this->container->get( SafeMode::class ) );
@@ -347,17 +391,11 @@ final class Plugin {
 			$loader->install();
 		}
 
-		$config = CompiledConfig::load( $this->container->get( ConfigCompiler::class )->file() );
-		if ( ! Runtime::$safeMode && ( null === $config || ITB_VERSION !== $config->pluginVersion() ) ) {
+		if ( ! Runtime::$safeMode && ConfigCompiler::outdated( $config, ITB_VERSION ) ) {
 			$this->container->get( ConfigCompiler::class )->schedule();
 		}
 
 		$this->container->get( Jobs::class )->schedule();
-		$this->notifySafeMode();
-		// Una regla que provocó un fatal se apaga en el siguiente request de admin, sin esperar a la tarea.
-		if ( null !== Runtime::$config && Runtime::$config->moduleEnabled( 'plugin_filter' ) ) {
-			$this->container->get( FilterWatch::class )->processFaults();
-		}
 	}
 
 	/**
@@ -542,7 +580,8 @@ final class Plugin {
 				$c->get( ModuleCatalog::class ),
 				$dataDir,
 				$dir . '/data/compat-matrix-v1.json',
-				ITB_VERSION
+				ITB_VERSION,
+				$dir . '/imagina-turbo.php'
 			)
 		);
 		$c->set(

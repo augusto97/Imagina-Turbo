@@ -49,6 +49,8 @@ final class ConfigCompiler {
 	 * @param string $dataDir    Directorio de datos.
 	 * @param string $matrixFile Ruta de la matriz incluida en el plugin.
 	 * @param string $version    Versión del plugin.
+	 * @param string $pluginFile Archivo principal del plugin, para saber si el código cargado es el del disco
+	 *                           (0.34.0). Vacío: no se comprueba.
 	 */
 	public function __construct(
 		private readonly Settings $settings,
@@ -58,7 +60,38 @@ final class ConfigCompiler {
 		private readonly string $dataDir,
 		private readonly string $matrixFile,
 		private readonly string $version,
+		private readonly string $pluginFile = '',
 	) {
+	}
+
+	/**
+	 * ¿Hay que volver a compilar? Sin config, o con la de otra versión del plugin (0.34.0).
+	 *
+	 * @param CompiledConfig|null $config  Config compilada actual.
+	 * @param string              $version Versión del plugin cargado.
+	 */
+	public static function outdated( ?CompiledConfig $config, string $version ): bool {
+		return null === $config || $version !== $config->pluginVersion();
+	}
+
+	/**
+	 * ¿El plugin se está actualizando en este request? (0.34.0)
+	 *
+	 * El request que actualiza el plugin sigue con el código anterior en memoria y ya tiene los archivos
+	 * nuevos en el disco. Compilar ahí mezclaría las dos versiones y dejaría la config con la versión
+	 * anterior. Si la versión del archivo principal en el disco no es la cargada (o el archivo no está, a
+	 * mitad de la copia), se compila en el siguiente request, que ya carga el código nuevo.
+	 */
+	public function updating(): bool {
+		if ( '' === $this->pluginFile ) {
+			return false;
+		}
+		clearstatcache( true, $this->pluginFile );
+		if ( ! is_file( $this->pluginFile ) ) {
+			return true;
+		}
+		$header = get_file_data( $this->pluginFile, [ 'version' => 'Version' ] );
+		return ( $header['version'] ?? '' ) !== $this->version;
 	}
 
 	/**
@@ -117,6 +150,17 @@ final class ConfigCompiler {
 				'hash'     => '',
 				'file'     => $file,
 				'errors'   => [ __( 'Compilación aplazada: este request tiene plugins ocultos.', 'imagina-turbo' ) ],
+				'warnings' => [],
+			];
+			$this->lastResult = $result;
+			return $result;
+		}
+		if ( $this->updating() ) {
+			$result           = [
+				'ok'       => false,
+				'hash'     => '',
+				'file'     => $file,
+				'errors'   => [ __( 'Compilación aplazada: el plugin se está actualizando.', 'imagina-turbo' ) ],
 				'warnings' => [],
 			];
 			$this->lastResult = $result;
@@ -506,7 +550,7 @@ final class ConfigCompiler {
 			'super-page-cache' => 'super-page-cache',
 			default            => 'none',
 		};
-		$server = is_array( $env['server'] ?? null ) && is_string( $env['server']['family'] ?? null ) ? $env['server']['family'] : 'unknown';
+		$server = self::serverFamily( $env, fn(): ?CompiledConfig => CompiledConfig::load( $this->file() ) );
 		return [
 			'mode'            => (string) $this->settings->get( 'cache_mode', 'sync' ),
 			'edge_ttl'        => (int) $this->settings->get( 'cache_edge_ttl', DAY_IN_SECONDS ),
@@ -533,6 +577,26 @@ final class ConfigCompiler {
 			// Varnish y nginx delante de WordPress (0.24.0): qué se coordina y con qué plugin.
 			'server_cache'    => ServerCaches::resolve( (array) $this->settings->get( 'server_cache', [] ), $active ),
 		];
+	}
+
+	/**
+	 * Familia del servidor web para la config (0.34.0).
+	 *
+	 * Sale de SERVER_SOFTWARE, que no existe fuera de un servidor web: el cron del sistema con
+	 * `php wp-cron.php` y WP-CLI. Compilar ahí dejaba «unknown» y cambiaba el adaptador (WP Rocket en
+	 * Apache dejaba de enviar el HTML al edge). En ese caso se conserva la de la compilación anterior.
+	 *
+	 * @param array<string, mixed>          $env      Entorno detectado.
+	 * @param callable(): ?CompiledConfig $previous Config compilada anterior (solo se lee si hace falta).
+	 */
+	public static function serverFamily( array $env, callable $previous ): string {
+		$server = is_array( $env['server'] ?? null ) ? $env['server'] : [];
+		$family = is_string( $server['family'] ?? null ) ? $server['family'] : 'unknown';
+		if ( 'unknown' !== $family || '' !== ( $server['software'] ?? '' ) ) {
+			return $family;
+		}
+		$cache = $previous()?->get( 'cache', [] );
+		return is_array( $cache ) && is_string( $cache['server'] ?? null ) && '' !== $cache['server'] ? $cache['server'] : 'unknown';
 	}
 
 	/**

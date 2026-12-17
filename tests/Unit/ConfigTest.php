@@ -16,6 +16,8 @@ use ImaginaTurbo\Core\Config\Settings;
 use ImaginaTurbo\Core\Config\SitePaths;
 use ImaginaTurbo\Core\Environment\Detector;
 use ImaginaTurbo\Core\ModuleCatalog;
+use ImaginaTurbo\Core\Runtime;
+use ImaginaTurbo\Modules\CacheCoordinator\HtmlSettingsWatch;
 
 final class ConfigTest extends TestCase {
 
@@ -440,5 +442,66 @@ final class ConfigTest extends TestCase {
 				$_SERVER['SERVER_SOFTWARE'] = $before;
 			}
 		}
+	}
+
+	public function test_matrix_html_changes(): void {
+		$old = [
+			'matrix_version' => '1.2.4',
+			'delay_js'       => [ 'a', 'b' ],
+		];
+		$this->assertSame( [], ConfigCompiler::matrixHtmlChanges( null, [ 'matrix_version' => '1.2.5', 'delay_js' => [ 'c' ] ] ), 'sin configuración anterior (instalación nueva)' );
+		$this->assertSame( [], ConfigCompiler::matrixHtmlChanges( $old, [ 'matrix_version' => '1.2.4', 'delay_js' => [ 'a' ] ] ), 'misma matriz: lo cambió un ajuste o un plugin, y ya purgan ellos' );
+		$this->assertSame( [], ConfigCompiler::matrixHtmlChanges( $old, [ 'matrix_version' => '1.2.5', 'delay_js' => [ 'b', 'a' ] ] ), 'el orden no cuenta' );
+		$this->assertSame( [ 'matrix:delay_js' ], ConfigCompiler::matrixHtmlChanges( $old, [ 'matrix_version' => '1.2.5', 'delay_js' => [ 'a', 'b', '/total\\-sucursales/' ] ] ) );
+		$this->assertSame( [], ConfigCompiler::matrixHtmlChanges( [ 'delay_js' => [ 'a' ] ], [ 'matrix_version' => '1.2.5' ] ), 'sin versión de matriz no es una configuración compilada' );
+	}
+
+	public function test_compile_with_a_new_matrix_purges_the_cached_html(): void {
+		$transients = [];
+		$scheduled  = 0;
+		Functions\when( 'get_transient' )->alias(
+			static function ( string $key ) use ( &$transients ) {
+				return $transients[ $key ] ?? false;
+			}
+		);
+		Functions\when( 'set_transient' )->alias(
+			static function ( string $key, $value ) use ( &$transients ): bool {
+				$transients[ $key ] = $value;
+				return true;
+			}
+		);
+		Functions\when( 'wp_next_scheduled' )->alias(
+			static function () use ( &$scheduled ) {
+				return $scheduled > 0 ? time() + 60 : false;
+			}
+		);
+		Functions\when( 'wp_schedule_single_event' )->alias(
+			static function () use ( &$scheduled ): bool {
+				++$scheduled;
+				return true;
+			}
+		);
+		$dir = $this->tmp . '/data';
+
+		// La configuración de la versión anterior, con otra matriz y los scripts de Total Sucursales
+		// retrasados: aquí no hay plugin de caché, así que la nueva no lleva exclusiones.
+		Runtime::$config = CompiledConfig::fromArray(
+			[
+				'v'              => CompiledConfig::FORMAT_VERSION,
+				'hash'           => 'x',
+				'matrix_version' => '1.2.4',
+				'delay_js'       => [ '/total\\-sucursales/' ],
+			]
+		);
+		$this->assertTrue( $this->compiler( $dir )->compile()['ok'] );
+		$this->assertSame( 1, $scheduled, 'una purga completa en un minuto' );
+		$this->assertSame( [ 'matrix:delay_js' ], $transients[ HtmlSettingsWatch::PENDING ] );
+
+		// Con la misma lista no se purga.
+		$transients      = [];
+		$scheduled       = 0;
+		Runtime::$config = CompiledConfig::load( $dir . '/config.php' );
+		$this->assertTrue( $this->compiler( $dir )->compile()['ok'] );
+		$this->assertSame( 0, $scheduled );
 	}
 }

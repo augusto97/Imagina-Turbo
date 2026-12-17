@@ -27,6 +27,7 @@ use ImaginaTurbo\Hub\HubClient;
 use ImaginaTurbo\Integrations\ImaginaSearch;
 use ImaginaTurbo\Modules\AssetManager\AssetRules;
 use ImaginaTurbo\Modules\CacheCoordinator\AjaxFragments;
+use ImaginaTurbo\Modules\CacheCoordinator\HtmlSettingsWatch;
 use ImaginaTurbo\Modules\CacheCoordinator\ServerCaches;
 use ImaginaTurbo\Modules\Rum\RumService;
 use ImaginaTurbo\Modules\Turnstile\Turnstile;
@@ -198,6 +199,10 @@ final class ConfigCompiler {
 			} else {
 				// El contenido aleatorio vive en las reglas de reescritura: se regeneran si cambió (0.28.0).
 				RandomContent::sync( Runtime::$config?->toArray(), $data );
+				// La matriz llega con cada versión del plugin. Si la nueva cambia qué scripts no se retrasan
+				// (0.35.0), las páginas guardadas seguirían días con las etiquetas de antes: se purgan como al
+				// cambiar un ajuste del HTML.
+				HtmlSettingsWatch::queue( self::matrixHtmlChanges( Runtime::$config?->toArray(), $data ) );
 			}
 		}
 
@@ -577,6 +582,27 @@ final class ConfigCompiler {
 			// Varnish y nginx delante de WordPress (0.24.0): qué se coordina y con qué plugin.
 			'server_cache'    => ServerCaches::resolve( (array) $this->settings->get( 'server_cache', [] ), $active ),
 		];
+	}
+
+	/**
+	 * Lo que una matriz nueva cambia en el HTML guardado (función pura, 0.35.0): hoy, las exclusiones del
+	 * retraso de JS. Solo cuenta si cambió la versión de la matriz; si cambian por un ajuste, ya purga
+	 * HtmlSettingsWatch, y si es por activar o desactivar un plugin, PurgeMap.
+	 *
+	 * @param array<string, mixed>|null $old Configuración anterior (la cargada en este request).
+	 * @param array<string, mixed>      $new Configuración recién escrita.
+	 * @return list<string>
+	 */
+	public static function matrixHtmlChanges( ?array $old, array $new ): array {
+		if ( null === $old || ! is_string( $old['matrix_version'] ?? null ) || ( $new['matrix_version'] ?? null ) === $old['matrix_version'] ) {
+			return [];
+		}
+		$list = static function ( mixed $value ): array {
+			$value = is_array( $value ) ? array_values( array_filter( $value, 'is_string' ) ) : [];
+			sort( $value );
+			return $value;
+		};
+		return $list( $old['delay_js'] ?? [] ) === $list( $new['delay_js'] ?? [] ) ? [] : [ 'matrix:delay_js' ];
 	}
 
 	/**

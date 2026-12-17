@@ -1,7 +1,7 @@
 {
   "schema": "imagina-perf-compat",
   "schema_version": 1,
-  "version": "1.2.4",
+  "version": "1.2.5",
   "generated": "2026-12-17",
   "sources": {
     "wpr": "WP Rocket 3.23.5.1 (GPLv2+): inc/ThirdParty, inc/3rd-party, dynamic-lists*.json",
@@ -5202,7 +5202,14 @@
           "ts_estado"
         ]
       },
-      "notes": "Tienda (Multi Locations) y estado del cliente: cambian la cabecera, el stock, los precios y el catálogo. Registra las dos como Vary Cookies en LiteSpeed Cache. La versión en uso en diciembre de 2026 asigna la tienda automática desde el navegador (AJAX con ts_front_nonce, que el refresco de nonces mantiene vigente): las páginas públicas sin cookies salen sin Set-Cookie de tienda y se guardan como la copia sin tienda; solo el carrito la crea en el HTML. Si una versión la crea en el HTML de la primera visita (Set-Cookie de ts_tienda y de las wcmlim_*), desde Imagina Turbo 0.32.0 esa respuesta no la guarda LiteSpeed ni el edge, y desde la 0.33.0 el recalentado la vuelve a pedir con las cookies que creó. En su modo por ciudad la página depende también de la posición (wcmlim_user_lat/lng, ts_ip_lat/lng): ese modo no se cachea en el edge sin revisarlo."
+      "delay_js": {
+        "exclude_regex": [],
+        "exclude_contains": [
+          "/total-sucursales/"
+        ],
+        "essential": true
+      },
+      "notes": "Tienda (Multi Locations) y estado del cliente: cambian la cabecera, el stock, los precios y el catálogo. Registra las dos como Vary Cookies en LiteSpeed Cache. La versión en uso en diciembre de 2026 asigna la tienda automática desde el navegador (AJAX con ts_front_nonce, que el refresco de nonces mantiene vigente): las páginas públicas sin cookies salen sin Set-Cookie de tienda y se guardan como la copia sin tienda; solo el carrito la crea en el HTML. Si una versión la crea en el HTML de la primera visita (Set-Cookie de ts_tienda y de las wcmlim_*), desde Imagina Turbo 0.32.0 esa respuesta no la guarda LiteSpeed ni el edge, y desde la 0.33.0 el recalentado la vuelve a pedir con las cookies que creó. En su modo por ciudad la página depende también de la posición (wcmlim_user_lat/lng, ts_ip_lat/lng): ese modo no se cachea en el edge sin revisarlo. Sus scripts no se retrasan nunca (delay_js esencial, 1.2.5): asignan la tienda al cargar la página (ts_init_store) y, retrasados hasta la primera interacción, el primer «Añadir al carrito» de un visitante nuevo salía antes que la tienda y Multi Locations lo rechazaba ({\"error\":true}); además recargaban la página cuando el visitante ya la estaba usando."
     },
     {
       "id": "plugin:translatepress-multilingual/index.php",

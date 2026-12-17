@@ -1051,6 +1051,28 @@ Edison lo aprobó para cerrar el costo de la 0.32.0. docs/02 (coordinador de cac
 - [x] Después del recalentado, pedir una página recalentada con las cookies de la tienda automática: `x-litespeed-cache: hit`, `x-litespeed-tag` con `itb-all` y los `itb-l-…`, y `<script id="itb-nonce">` en el HTML. Con la tienda asignada desde el navegador, el recalentado llena la copia sin tienda; la de cada tienda la crea su primera visita, con tags y refresco de nonces (comprobado en un producto: `miss` y después `hit`).
 - [ ] Sigue pendiente el criterio de agotar o cambiar el precio de la 0.31.0.
 
+## Versión 0.35.0 (los scripts de Total Sucursales no se retrasan)
+
+Edison lo aprobó tras el aviso de un error en Total Tools: el carrito fallaba si se pulsaba antes de que terminara `ts_init_store`. Comprobado en el sitio: `POST /?wc-ajax=add_to_cart` sin cookies responde `{"error":true}`, y LiteSpeed Cache combinaba el JS de Total Sucursales en un paquete de 4 MB retrasado hasta la primera interacción, mientras el `add-to-cart.js` de WooCommerce no se retrasa. docs/02 (Delay JS) y `data/compat-matrix-README.md`.
+
+- **Qué cambia.**
+  - **Matriz 1.2.5.** Campo nuevo `delay_js.essential`: las exclusiones de esa integración se aplican también con «Solo esenciales». Total Sucursales lo lleva con `/total-sucursales/`: su script y su configuración (`ts_params`) se cargan con la página, sin combinar ni retrasar, junto con lo que necesitan (jQuery). La tienda automática se pide al cargar y no al primer toque, y la recarga que hace al asignarla llega antes de que el visitante use la página.
+  - **Purga al llegar una matriz que cambia esas exclusiones.** Las páginas guardadas antes de actualizar seguirían retrasando el script hasta que caducaran (siete días en Total Tools). Si la versión de la matriz cambió y la lista de exclusiones también, la compilación programa la purga completa de `HtmlSettingsWatch` (un minuto después; el registro dice «la versión nueva de Imagina Turbo cambia qué scripts no se retrasan»).
+- **Qué no cambia.** Imagina Turbo solo añade exclusiones: nunca retrasa más. Sitios sin Total Sucursales no cambian (sin purga: su lista es la misma). El arreglo de fondo es de Total Sucursales (asignar la tienda en el servidor cuando llega un «Añadir al carrito» sin ella); esto acorta la ventana en la que falla.
+- **Visible en el sitio.** Con la detección por GPS de Total Sucursales (`detect_state = gps_default`, la de Total Tools), el navegador pide la ubicación al cargar la página recargada, no después del primer toque.
+
+**Criterios de aceptación**:
+
+- [x] 482 pruebas unitarias (3 nuevas):
+  - con Total Sucursales activo, `/total\-sucursales/` está en las dos listas (compatibilidad y esenciales); sin él, no; LSCache la recibe como `/total-sucursales/`;
+  - su script y jQuery quedan marcados para no retrasarse; Multi Locations sigue como esté;
+  - `matrixHtmlChanges`: sin config anterior, con la misma matriz o con la misma lista en otro orden, nada; con otra matriz y otra lista, `matrix:delay_js`;
+  - compilar con una config de otra matriz y otra lista programa una purga; con la misma lista, no.
+- [x] Sin el arreglo fallan la prueba de Total Sucursales y la de la purga.
+- [x] PHPStan nivel 8 y PHPCS. Benchmark del loader dentro del presupuesto (0,048 ms; el loader no cambia).
+- [ ] En totaltoolsoficial.com.ve, tras actualizar: el registro muestra la purga de la versión nueva, y en una categoría sin caché el script de Total Sucursales sale como archivo propio, sin `type="litespeed/javascript"`, y `ts_init_store` se pide al cargar sin tocar la página.
+- [ ] Visitante nuevo en el móvil: el primer toque en «Añadir al carrito» añade el producto.
+
 ## Versión 0.34.0 (la config compilada se pone al día sola después de una actualización)
 
 Edison lo aprobó tras revisar Total Tools con la 0.33.0: el sitio venía de la 0.29.0 y la config compilada seguía con esa versión, sin la protección del login de la 0.30.0, porque solo se recompilaba al abrir wp-admin. docs/01 (configuración compilada) y `data/compat-matrix-README.md`.

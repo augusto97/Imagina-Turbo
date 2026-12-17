@@ -1,7 +1,8 @@
 <?php
 /**
  * Cookies de variación (0.31.0): solo impiden guardar la página en el edge. La copia del servidor sigue
- * llevando tags y refresco de nonces.
+ * llevando tags y refresco de nonces. 0.32.0: la respuesta que crea, cambia o borra una no la guarda el
+ * plugin de caché del servidor.
  *
  * @package ImaginaTurbo
  */
@@ -74,6 +75,12 @@ final class VaryCookiesTest extends TestCase {
 	/** @var array<string, string> */
 	private array $cookieBackup = [];
 
+	/** @var list<string>|null Cabeceras que el emisor ve preparadas (null: ya salieron). */
+	private ?array $prepared = [];
+
+	/** @var list<array{0: string, 1: mixed, 2: int}> Acciones que registró el módulo. */
+	private array $hooks = [];
+
 	protected function setUp(): void {
 		parent::setUp();
 		$this->cookieBackup = $_COOKIE;
@@ -130,7 +137,9 @@ final class VaryCookiesTest extends TestCase {
 				$nonces = true;
 			},
 			self::CART,
-			CacheModule::edgeVaryCookies( [ self::STORE, 'ts_estado' ], $variants )
+			CacheModule::edgeVaryCookies( [ self::STORE, 'ts_estado' ], $variants ),
+			CacheModule::edgeVaryCookies( [ self::STORE, 'ts_estado', 'wcmlim_selected_location' ], false ),
+			fn(): ?array => $this->prepared
 		);
 		$emitter->emit();
 		return [ $emitter, $adapter, $nonces ];
@@ -203,7 +212,14 @@ final class VaryCookiesTest extends TestCase {
 		$this->assertSame( [], $adapter->noCache, 'como antes: la sesión la excluye LSCache por su cuenta' );
 	}
 
-	public function test_module_sends_vary_cookies_only_to_the_edge(): void {
+	/**
+	 * Registra el módulo completo y devuelve el emisor que quedó en template_redirect.
+	 *
+	 * @param list<string>         $vary  Cookies de variación de la config.
+	 * @param array<string, mixed> $cache Ajustes de caché.
+	 * @return array{0: HeaderEmitter, 1: VaryRecordingAdapter}
+	 */
+	private function moduleEmitter( array $vary, array $cache ): array {
 		Runtime::$config = CompiledConfig::fromArray(
 			[
 				'v'              => CompiledConfig::FORMAT_VERSION,
@@ -211,8 +227,8 @@ final class VaryCookiesTest extends TestCase {
 				'modules'        => [ 'cache_coordinator' => true ],
 				'bypass_cookies' => self::BYPASS,
 				'cart_cookies'   => self::CART,
-				'vary_cookies'   => [ self::STORE, 'ts_estado' ],
-				'cache'          => [ 'mode' => 'sync' ],
+				'vary_cookies'   => $vary,
+				'cache'          => $cache,
 			]
 		);
 		$adapter   = new VaryRecordingAdapter();
@@ -220,10 +236,10 @@ final class VaryCookiesTest extends TestCase {
 		$container->instance( TagBuilder::class, new TagBuilder( 'itb' ) );
 		$container->instance( CacheAdapter::class, $adapter );
 		$container->instance( NonceRefresh::class, new NonceRefresh( 'https://x.test/itb-nonce.js', 'https://x.test/wp-json/itb/v1/nonces' ) );
-		$hooks = [];
+		$this->hooks = [];
 		Functions\when( 'add_action' )->alias(
-			static function ( string $hook, mixed $callback, int $priority = 10 ) use ( &$hooks ): bool {
-				$hooks[] = [ $hook, $callback, $priority ];
+			function ( string $hook, mixed $callback, int $priority = 10 ): bool {
+				$this->hooks[] = [ $hook, $callback, $priority ];
 				return true;
 			}
 		);
@@ -231,19 +247,156 @@ final class VaryCookiesTest extends TestCase {
 
 		( new CacheModule() )->register( $container, new RequestContext( RequestType::FrontendHtml, '', '/', 'GET' ) );
 		$emit = null;
-		foreach ( $hooks as [ $hook, $callback, $priority ] ) {
+		foreach ( $this->hooks as [ $hook, $callback, $priority ] ) {
 			if ( 'template_redirect' === $hook && 99999 === $priority ) {
 				$emit = $callback;
 			}
 		}
-		$this->assertIsCallable( $emit );
+		$this->assertIsArray( $emit );
+		$this->assertInstanceOf( HeaderEmitter::class, $emit[0] );
+		return [ $emit[0], $adapter ];
+	}
+
+	/**
+	 * @return list<string>
+	 */
+	private static function setVaryCookies( HeaderEmitter $emitter ): array {
+		$value = ( new \ReflectionProperty( HeaderEmitter::class, 'setVaryCookies' ) )->getValue( $emitter );
+		self::assertIsArray( $value );
+		return $value;
+	}
+
+	public function test_module_sends_vary_cookies_only_to_the_edge(): void {
+		[ $emitter, $adapter ] = $this->moduleEmitter( [ self::STORE, 'ts_estado' ], [ 'mode' => 'sync' ] );
 
 		$_COOKIE = [ self::STORE => '548' ];
-		$emit();
+		$emitter->emit();
 		$this->assertSame( [ 'itb-all', 'itb-home' ], $adapter->tags, 'la cookie de tienda ya no deja la copia del servidor sin tags' );
-		$this->assertContains( 'wp_footer', array_column( $hooks, 0 ), 'y arranca el refresco de nonces' );
+		$this->assertContains( 'wp_footer', array_column( $this->hooks, 0 ), 'y arranca el refresco de nonces' );
 		$this->assertSame( [], $adapter->noCache );
-		$this->assertSame( 'vary_cookie', $emit[0]->edgeVerdict()['reason'] );
+		$this->assertSame( 'vary_cookie', $emitter->edgeVerdict()['reason'] );
+		$this->assertSame( [ self::STORE, 'ts_estado' ], self::setVaryCookies( $emitter ), 'y las vigila al crearse' );
+	}
+
+	public function test_module_watches_every_vary_cookie_with_variants(): void {
+		[ $emitter ] = $this->moduleEmitter(
+			[ self::STORE, 'ts_estado', 'pll_*' ],
+			[
+				'mode'          => 'headers',
+				'edge_variants' => true,
+			]
+		);
+
+		$_COOKIE = [ self::STORE => '548' ];
+		$emitter->emit();
+		$this->assertTrue( $emitter->edgeVerdict()['cacheable'], 'con variantes, la de nombre exacto va en la llave del edge' );
+		$this->assertSame( [ self::STORE, 'ts_estado', 'pll_' ], self::setVaryCookies( $emitter ), 'pero el plugin de caché separa sus copias por todas' );
+	}
+
+	public function test_first_visit_that_creates_the_store_cookie_is_not_stored(): void {
+		$this->prepared = [
+			'Set-Cookie: ts_tienda=548; path=/',
+			'Set-Cookie: wcmlim_selected_location=15; Max-Age=2592000; path=/',
+			'Set-Cookie: wcmlim_selected_location_termid=548; Max-Age=2592000; path=/',
+			'Set-Cookie: _fbp=fb.1.2.3; path=/',
+		];
+		[ $emitter, $adapter, $nonces ] = $this->emit( [] );
+
+		$this->assertSame( 'set_cookie', $emitter->verdict()['reason'] );
+		$this->assertSame( [ 'vary_cookie_set: wcmlim_selected_location' ], $adapter->noCache, 'LiteSpeed no la guarda como la copia de la tienda' );
+		$this->assertSame( [], $adapter->tags );
+		$this->assertFalse( $nonces );
+		$this->assertFalse( $emitter->edgeVerdict()['cacheable'] );
+
+		$emitter->lateCheck();
+		$this->assertCount( 1, $adapter->noCache, 'una sola vez' );
+	}
+
+	public function test_returning_visitor_with_the_same_value_is_not_blocked(): void {
+		// Un plugin que renueva la caducidad con el mismo valor.
+		$this->prepared = [ 'Set-Cookie: wcmlim_selected_location_termid=548; Max-Age=2592000; path=/' ];
+		[ $emitter, $adapter ] = $this->emit( [ self::STORE => '548' ] );
+
+		$this->assertSame( 'set_cookie', $emitter->verdict()['reason'], 'como antes: con Set-Cookie no es cacheable para nosotros' );
+		$this->assertSame( [], $adapter->noCache );
+		$emitter->lateCheck();
+		$this->assertSame( [], $adapter->noCache );
+	}
+
+	public function test_changing_the_store_is_not_stored(): void {
+		$this->prepared = [ 'Set-Cookie: wcmlim_selected_location_termid=612; path=/' ];
+		[ , $adapter ] = $this->emit( [ self::STORE => '548' ] );
+
+		$this->assertSame( [ 'vary_cookie_set: wcmlim_selected_location_termid' ], $adapter->noCache );
+	}
+
+	public function test_other_cookies_do_not_block(): void {
+		$this->prepared = [ 'Set-Cookie: ts_tienda=548; path=/', 'Set-Cookie: ts_tienda_src=auto; path=/' ];
+		[ $emitter, $adapter ] = $this->emit( [] );
+
+		$this->assertSame( 'set_cookie', $emitter->verdict()['reason'] );
+		$this->assertSame( [], $adapter->noCache, 'solo las cookies de variación; con las demás, como antes' );
+	}
+
+	public function test_store_cookie_created_during_render(): void {
+		$this->prepared = [ 'Set-Cookie: ts_tienda=548; path=/' ];
+		[ $emitter, $adapter ] = $this->emit( [] );
+		$this->assertSame( [], $adapter->noCache );
+
+		$this->prepared[] = 'Set-Cookie: wcmlim_selected_location_termid=548; path=/';
+		$emitter->lateCheck();
+		$this->assertSame( [ 'vary_cookie_set: wcmlim_selected_location_termid' ], $adapter->noCache );
+	}
+
+	public function test_late_set_cookie_on_a_cacheable_page_keeps_its_reason(): void {
+		[ $emitter, $adapter ] = $this->emit( [] );
+		$this->assertTrue( $emitter->verdict()['cacheable'] );
+
+		$this->prepared = [ 'Set-Cookie: wcmlim_selected_location_termid=548; path=/' ];
+		$emitter->lateCheck();
+		$this->assertSame( [ 'set_cookie' ], $adapter->noCache, 'cualquier Set-Cookie tardío ya lo cubría' );
+		$this->assertSame( 'set_cookie', $emitter->verdict()['reason'] );
+		$this->assertFalse( $emitter->edgeVerdict()['cacheable'] );
+	}
+
+	public function test_headers_already_sent_cannot_be_fixed(): void {
+		$this->prepared = null;
+		[ $emitter, $adapter ] = $this->emit( [] );
+		$emitter->lateCheck();
+
+		$this->assertSame( [], $adapter->noCache );
+		$this->assertTrue( $emitter->verdict()['cacheable'], 'sin cabeceras que revisar, el veredicto no cambia' );
+	}
+
+	public function test_changed_vary_cookie(): void {
+		$vary = [ 'wcmlim_selected_location', 'pll_', 'my.cookie' ];
+		$past = 'expires=Thu, 01 Jan 1970 00:00:01 GMT';
+		$cases = [
+			'crea'                          => [ [ 'Set-Cookie: pll_language=es; path=/' ], [], 'pll_language' ],
+			'mismo valor'                   => [ [ 'Set-Cookie: pll_language=es; path=/' ], [ 'pll_language' => 'es' ], null ],
+			'cambia'                        => [ [ 'Set-Cookie: pll_language=en' ], [ 'pll_language' => 'es' ], 'pll_language' ],
+			'codificada'                    => [ [ 'Set-Cookie: pll_language=a%20b' ], [ 'pll_language' => 'a b' ], null ],
+			'con +'                         => [ [ 'Set-Cookie: pll_language=a+b' ], [ 'pll_language' => 'a b' ], null ],
+			'cruda'                         => [ [ 'Set-Cookie: pll_language=a+b' ], [ 'pll_language' => 'a+b' ], null ],
+			'borra la que tiene'            => [ [ "Set-Cookie: pll_language=deleted; $past; Max-Age=0" ], [ 'pll_language' => 'es' ], 'pll_language' ],
+			'borra la que no tiene'         => [ [ "Set-Cookie: pll_language=deleted; $past; Max-Age=0" ], [], null ],
+			'Expires en el pasado'          => [ [ "Set-Cookie: pll_language=es; $past" ], [ 'pll_language' => 'es' ], 'pll_language' ],
+			'Max-Age manda sobre Expires'   => [ [ "Set-Cookie: pll_language=es; $past; Max-Age=60" ], [], 'pll_language' ],
+			'Max-Age negativo'              => [ [ 'Set-Cookie: pll_language=es; Max-Age=-1' ], [ 'pll_language' => 'es' ], 'pll_language' ],
+			'vale la última'                => [ [ 'Set-Cookie: pll_language=en', 'Set-Cookie: pll_language=es' ], [ 'pll_language' => 'es' ], null ],
+			'nombre con punto en $_COOKIE'  => [ [ 'Set-Cookie: my.cookie=1' ], [ 'my_cookie' => '1' ], null ],
+			'nombre con punto, nueva'       => [ [ 'Set-Cookie: my.cookie=1' ], [], 'my.cookie' ],
+			'minúsculas'                    => [ [ 'set-cookie: pll_language=en' ], [], 'pll_language' ],
+			'otra cookie'                   => [ [ 'Set-Cookie: ts_tienda=1', 'Content-Type: text/html' ], [], null ],
+			'valor que no es texto'         => [ [ 'Set-Cookie: pll_language=x' ], [ 'pll_language' => [ 'x' ] ], 'pll_language' ],
+			'sin valor'                     => [ [ 'Set-Cookie: pll_language' ], [ 'pll_language' => '' ], null ],
+			'nombre numérico (no es de variación)' => [ [ 'Set-Cookie: 123=1' ], [], null ],
+		];
+		foreach ( $cases as $label => [ $headers, $cookies, $expected ] ) {
+			$this->assertSame( $expected, HeaderEmitter::changedVaryCookie( $headers, $cookies, $vary ), $label );
+		}
+		$this->assertNull( HeaderEmitter::changedVaryCookie( [ 'Set-Cookie: pll_language=es' ], [], [] ), 'sin cookies de variación' );
+		$this->assertSame( '123', HeaderEmitter::changedVaryCookie( [ 'Set-Cookie: 123=1' ], [], [ '12' ] ), 'un nombre numérico sigue siendo texto' );
 	}
 
 	public function test_edge_vary_cookies(): void {

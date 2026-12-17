@@ -2,7 +2,7 @@
 
 Generada el 2026-10-12 a partir de WP Rocket 3.23.5.1 y Perfmatters 2.6.9 (ambos GPLv2+). Los datos se reestructuraron a un esquema propio; no se copió código.
 
-Versión de los datos: 1.2.1 (2026-12-17).
+Versión de los datos: 1.2.2 (2026-12-17).
 
 ## Contenido de `compat-matrix-v1.json`
 
@@ -20,7 +20,7 @@ Versión de los datos: 1.2.1 (2026-12-17).
 ### Tipos de reglas de caché por integración
 
 - `bypass_paths` / `bypass_paths_dynamic`: no cachear esas rutas. Las dinámicas (IDs de páginas de Woo, slug de login oculto, etc.) se resuelven al compilar la configuración, nunca en cada request.
-- `vary_cookies`: la caché se separa por el valor de la cookie (moneda, país, tienda, consentimiento). En el edge impiden guardar la página (o van en la llave con las variantes); la copia del servidor la separa el plugin de caché.
+- `vary_cookies`: la caché se separa por el valor de la cookie (moneda, país, tienda, consentimiento). En el edge impiden guardar la página (o van en la llave con las variantes); la copia del servidor la separa el plugin de caché. La respuesta que crea, cambia o borra una no la guarda ningún nivel (0.32.0).
 - `require_cookie_before_cache`: no servir caché hasta que la cookie exista (p. ej. moneda por geolocalización).
 - `cart_cookies` (Woo): solo actúan como bypass si el módulo de carrito por Store API está desactivado.
 - `cache_key_query_params_conditional`: parámetros que sí deben formar parte de la llave en ciertas configuraciones (`v` de geolocalización de Woo, `lang` de WPML).
@@ -58,6 +58,10 @@ Cambios de datos en 1.1.0: valores en texto libre convertidos a datos procesable
 - **Total Sucursales** (propio): `vary_cookies` `wcmlim_selected_location_termid` y `ts_estado` (tienda y estado del cliente).
 - **MULTILOCA – Multi Locations Inventory Management**: `vary_cookies` `wcmlim_selected_location` y `wcmlim_selected_location_termid`, que el plugin pone siempre juntas (`public/js/wcmlim-public.js`). Las de posición (`wcmlim_user_lat`/`lng`) no se usan como variante.
 - Desde la 0.31.0 de Imagina Turbo, una `vary_cookie` solo impide guardar la página en el edge (o va en su llave con las variantes). La copia del plugin de caché del servidor sigue llevando tags y refresco de nonces. Ese plugin la separa por la cookie si el plugin que la pone se lo pide (en LiteSpeed Cache, «Vary Cookies»).
+
+### Cambios de datos en 1.2.2
+
+- **Total Sucursales**: la nota explica lo que hace Imagina Turbo desde la 0.32.0 con la primera visita, que recibe la tienda automática en el mismo HTML. Esa respuesta crea una `vary_cookie`, así que tampoco la guarda el plugin de caché del servidor: la copia de cada tienda la crea la siguiente visita, que ya trae la cookie. Reenviar el mismo valor no cuenta.
 
 Para añadir un plugin o un tema basta con una entrada nueva. Mientras no exista el endpoint de la matriz en el hub (`/v1/compat/latest`, sin implementar), la tabla viaja con cada versión del plugin.
 
